@@ -88,9 +88,52 @@ int pf_noise_nearest_colors(const PFPaletteBook *book, PFColor target, int count
     return count;
 }
 
-int pf_noise_generate(PFImage *image, int x0, int y0, int x1, int y1,
-                      const PFColor *colors, int color_count, int density,
-                      bool smooth, int cell, uint32_t seed) {
+static double voronoi_field(double x, double y, int cell, uint32_t seed,
+                            double *color_value) {
+    double fx = x / (double)cell;
+    double fy = y / (double)cell;
+    int gx = (int)floor(fx);
+    int gy = (int)floor(fy);
+    double best = 1e9;
+    double site_color = 0.0;
+    for (int oy = -1; oy <= 1; oy++) {
+        for (int ox = -1; ox <= 1; ox++) {
+            int cx = gx + ox;
+            int cy = gy + oy;
+            double sx = (double)cx + hash01(cx, cy, seed);
+            double sy = (double)cy + hash01(cx + 7919, cy + 104729,
+                                            seed ^ 0xA5A5A5A5u);
+            double dx = fx - sx;
+            double dy = fy - sy;
+            double d = sqrt(dx * dx + dy * dy);
+            if (d < best) {
+                best = d;
+                site_color = hash01(cx + 31, cy + 17, seed ^ 0x5EED5EEDu);
+            }
+        }
+    }
+    if (color_value) {
+        *color_value = site_color;
+    }
+    return 1.0 - best; /* bright inside cells, dark at cell borders */
+}
+
+static double turbulence_field(double x, double y, int cell, uint32_t seed) {
+    double value = 0.0;
+    double amplitude = 0.5;
+    double frequency = 1.0 / (double)cell;
+    for (int octave = 0; octave < 4; octave++) {
+        value += amplitude * value_noise(x * frequency, y * frequency,
+                                         seed + (uint32_t)octave * 1013u);
+        frequency *= 2.0;
+        amplitude *= 0.5;
+    }
+    return value / 0.9375; /* 0.5 + 0.25 + 0.125 + 0.0625 */
+}
+
+int pf_noise_generate_ex(PFImage *image, int x0, int y0, int x1, int y1,
+                         const PFColor *colors, int color_count, int density,
+                         PFNoiseAlgorithm algorithm, int cell, uint32_t seed) {
     if (!image || !colors || color_count <= 0) {
         return 0;
     }
@@ -123,26 +166,55 @@ int pf_noise_generate(PFImage *image, int x0, int y0, int x1, int y1,
         for (int x = x0; x <= x1; x++) {
             bool use = false;
             int index = 0;
-            if (smooth) {
+            double color_value = 0.0;
+            switch (algorithm) {
+            case PF_NOISE_SMOOTH: {
                 double cover = value_noise((double)x / (double)cell,
                                            (double)y / (double)cell, seed);
                 if (cover > threshold) {
                     use = true;
-                    double v = value_noise((double)x / (double)(cell * 2) + 31.7,
-                                           (double)y / (double)(cell * 2) + 11.3,
-                                           seed ^ 0x9E3779B9u);
-                    index = (int)(v * (double)color_count);
-                    if (index >= color_count) index = color_count - 1;
-                    if (index < 0) index = 0;
+                    color_value = value_noise(
+                        (double)x / (double)(cell * 2) + 31.7,
+                        (double)y / (double)(cell * 2) + 11.3,
+                        seed ^ 0x9E3779B9u);
                 }
-            } else {
+                break;
+            }
+            case PF_NOISE_VORONOI: {
+                double cover = voronoi_field((double)x, (double)y, cell, seed,
+                                             &color_value);
+                if (cover > threshold) {
+                    use = true;
+                }
+                break;
+            }
+            case PF_NOISE_TURBULENCE: {
+                double cover = turbulence_field((double)x, (double)y, cell, seed);
+                if (cover > threshold) {
+                    use = true;
+                    color_value = value_noise(
+                        (double)x / (double)(cell * 2) + 5.1,
+                        (double)y / (double)(cell * 2) + 9.7,
+                        seed ^ 0xC001CAFEu);
+                }
+                break;
+            }
+            case PF_NOISE_UNIFORM:
+            default:
                 if ((int)(rng_next(&rng) % 100u) < density) {
                     use = true;
-                    index = (int)(rng_next(&rng) % (uint32_t)color_count);
                 }
+                break;
             }
             if (!use) {
                 continue;
+            }
+            if (algorithm == PF_NOISE_UNIFORM) {
+                index = (int)(rng_next(&rng) % (uint32_t)color_count);
+            } else {
+                index = (int)(color_value * (double)color_count);
+                if (index >= color_count) index = color_count - 1;
+                if (index < 0) index = 0;
             }
             PFColor color = colors[index];
             color.a = 255;
@@ -151,4 +223,13 @@ int pf_noise_generate(PFImage *image, int x0, int y0, int x1, int y1,
         }
     }
     return painted;
+}
+
+int pf_noise_generate(PFImage *image, int x0, int y0, int x1, int y1,
+                      const PFColor *colors, int color_count, int density,
+                      bool smooth, int cell, uint32_t seed) {
+    return pf_noise_generate_ex(image, x0, y0, x1, y1, colors, color_count,
+                                density,
+                                smooth ? PF_NOISE_SMOOTH : PF_NOISE_UNIFORM,
+                                cell, seed);
 }

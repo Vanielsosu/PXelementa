@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=PXelementa
+GenericName=Pixel Art Editor
+Comment=Small-canvas pixel art editor with palette books and TGA/PNG export
+Exec=pxelementa %F
+Icon=pxelementa
+Terminal=false
+Categories=Graphics;2DGraphics;
+MimeType=image/x-tga;image/png;
+Keywords=pixel;art;tga;palette;sprite;editor;

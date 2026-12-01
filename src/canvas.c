@@ -210,6 +210,11 @@ static gboolean on_button_press(GtkWidget *widget, GdkEventButton *event)
         return TRUE;
     }
 
+    if (app->tool == PF_TOOL_WAND) {
+        pf_app_smart_select(app, x, y);
+        return TRUE;
+    }
+
     if (app->tool == PF_TOOL_SELECT) {
         doc->sel_active = TRUE;
         doc->sel_x0 = doc->sel_x1 = x;

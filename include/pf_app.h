@@ -20,6 +20,7 @@ typedef enum {
     PF_TOOL_FILL,
     PF_TOOL_PICKER,
     PF_TOOL_SELECT,
+    PF_TOOL_WAND,
     PF_TOOL_COUNT
 } PFTool;
 
@@ -97,6 +98,8 @@ void pf_app_toggle_grid(PFApp *app);
 void pf_app_select_all(PFApp *app);
 void pf_app_clear_selection(PFApp *app);
 void pf_app_fill_selection(PFApp *app);
+void pf_app_fill_selection_with_color(PFApp *app, PFColor color);
+void pf_app_smart_select(PFApp *app, int x, int y);
 void pf_app_generate_noise(PFApp *app);
 void pf_app_set_palette_book(PFApp *app, const char *name);
 void pf_app_select_color(PFApp *app, PFColor color);

@@ -49,6 +49,14 @@ static void action_fill_selection(GSimpleAction *action, GVariant *parameter, gp
     pf_app_fill_selection(data);
 }
 
+static void action_fill_selection_color(GSimpleAction *action,
+                                        GVariant *parameter, gpointer data)
+{
+    (void)action;
+    (void)parameter;
+    pf_ui_fill_selection_dialog(data);
+}
+
 static void action_noise(GSimpleAction *action, GVariant *parameter, gpointer data)
 {
     (void)action;
@@ -85,6 +93,7 @@ static const GActionEntry app_entries[] = {
     {"select-all", action_select_all, NULL, NULL, NULL, {0}},
     {"select-none", action_select_none, NULL, NULL, NULL, {0}},
     {"fill-selection", action_fill_selection, NULL, NULL, NULL, {0}},
+    {"fill-selection-color", action_fill_selection_color, NULL, NULL, NULL, {0}},
     {"noise", action_noise, NULL, NULL, NULL, {0}},
     {"shortcuts", action_shortcuts, NULL, NULL, NULL, {0}},
     {"about", action_about, NULL, NULL, NULL, {0}},
@@ -287,7 +296,8 @@ void pf_app_set_tool(PFApp *app, PFTool tool)
                        : tool == PF_TOOL_ERASER ? pf_tr("Eraser")
                        : tool == PF_TOOL_FILL   ? pf_tr("Fill")
                        : tool == PF_TOOL_PICKER ? pf_tr("Colour picker")
-                                                : pf_tr("Select");
+                       : tool == PF_TOOL_SELECT ? pf_tr("Select")
+                                                : pf_tr("Wand");
     char *message = g_strdup_printf(pf_tr("%s tool selected"), name);
     pf_ui_update_status(app, message);
     g_free(message);
@@ -364,6 +374,107 @@ void pf_app_clear_selection(PFApp *app)
     if (doc->canvas)
         pf_canvas_refresh(PF_CANVAS(doc->canvas));
     pf_ui_update_status(app, pf_tr("Selection cleared"));
+}
+
+static bool smart_color_matches(PFColor a, PFColor b) {
+    if (a.a == 0 && b.a == 0)
+        return true;
+    return pf_color_eq(a, b);
+}
+
+void pf_app_smart_select(PFApp *app, int x, int y)
+{
+    PFDocument *doc = app ? app->active : NULL;
+    if (!doc || !doc->image)
+        return;
+    PFImage *image = doc->image;
+    if (x < 0 || y < 0 || x >= image->w || y >= image->h)
+        return;
+    PFColor target = pf_image_get(image, x, y);
+    int total = image->w * image->h;
+    unsigned char *seen = g_new0(unsigned char, (gsize)total);
+    int *queue = g_new(int, (gsize)total);
+    int head = 0;
+    int tail = 0;
+    int start = y * image->w + x;
+    queue[tail++] = start;
+    seen[start] = 1;
+    int min_x = x;
+    int max_x = x;
+    int min_y = y;
+    int max_y = y;
+    int count = 0;
+    const int dx[4] = {1, -1, 0, 0};
+    const int dy[4] = {0, 0, 1, -1};
+    while (head < tail) {
+        int index = queue[head++];
+        int px = index % image->w;
+        int py = index / image->w;
+        count++;
+        if (px < min_x) min_x = px;
+        if (px > max_x) max_x = px;
+        if (py < min_y) min_y = py;
+        if (py > max_y) max_y = py;
+        for (int i = 0; i < 4; i++) {
+            int nx = px + dx[i];
+            int ny = py + dy[i];
+            if (nx < 0 || ny < 0 || nx >= image->w || ny >= image->h)
+                continue;
+            int next = ny * image->w + nx;
+            if (seen[next])
+                continue;
+            if (!smart_color_matches(pf_image_get(image, nx, ny), target))
+                continue;
+            seen[next] = 1;
+            queue[tail++] = next;
+        }
+    }
+    g_free(queue);
+    g_free(seen);
+    if (count <= 0)
+        return;
+    doc->sel_active = TRUE;
+    doc->sel_x0 = min_x;
+    doc->sel_y0 = min_y;
+    doc->sel_x1 = max_x;
+    doc->sel_y1 = max_y;
+    if (doc->canvas)
+        pf_canvas_refresh(PF_CANVAS(doc->canvas));
+    char *message = g_strdup_printf(pf_tr("Smart selection: %d px"), count);
+    pf_ui_update_status(app, message);
+    g_free(message);
+}
+
+void pf_app_fill_selection_with_color(PFApp *app, PFColor color)
+{
+    PFDocument *doc = app ? app->active : NULL;
+    if (!doc || !doc->image || !doc->sel_active) {
+        if (app)
+            pf_ui_update_status(app, pf_tr("Select an area first (S or Ctrl+A)"));
+        return;
+    }
+    int x0 = doc->sel_x0 < doc->sel_x1 ? doc->sel_x0 : doc->sel_x1;
+    int x1 = doc->sel_x0 > doc->sel_x1 ? doc->sel_x0 : doc->sel_x1;
+    int y0 = doc->sel_y0 < doc->sel_y1 ? doc->sel_y0 : doc->sel_y1;
+    int y1 = doc->sel_y0 > doc->sel_y1 ? doc->sel_y0 : doc->sel_y1;
+    color.a = 255;
+    pf_document_push_undo(doc);
+    int count = 0;
+    for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++) {
+            pf_image_set(doc->image, x, y, color);
+            count++;
+        }
+    }
+    pf_document_mark_dirty(doc);
+    if (doc->canvas)
+        pf_canvas_refresh(PF_CANVAS(doc->canvas));
+    pf_ui_update_actions(app);
+    char hex[10];
+    pf_color_to_hex(color, hex);
+    char *message = g_strdup_printf(pf_tr("Filled %d px with %s"), count, hex);
+    pf_ui_update_status(app, message);
+    g_free(message);
 }
 
 void pf_app_fill_selection(PFApp *app)
@@ -724,6 +835,10 @@ static gboolean on_key_press(GtkWidget *widget, GdkEventKey *event, gpointer dat
     case GDK_KEY_s:
     case GDK_KEY_S:
         pf_app_set_tool(app, PF_TOOL_SELECT);
+        return TRUE;
+    case GDK_KEY_w:
+    case GDK_KEY_W:
+        pf_app_set_tool(app, PF_TOOL_WAND);
         return TRUE;
     case GDK_KEY_1:
     case GDK_KEY_2:

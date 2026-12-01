@@ -16,14 +16,15 @@ The script compiles `tests/perf_core.c` against the real C modules and runs:
 - random `pf_image_set`/`pf_image_get` writes and reads (including edges),
 - PNG exports decoded back through libpng,
 - palette lookups over random colours,
-- noise generation on random regions.
+- noise generation on random regions with all four algorithms (uniform,
+  smooth, Voronoi, turbulent).
 
 Measured run:
 
 ```text
-perf_core: 71.0 ms total, 1828687 random pixels, 58194 random writes
+perf_core: 96.0 ms total, 1828687 random pixels, 58194 random writes
 perf_core: 24 rounds, tga roundtrip each, 5 png exports, noise each
-perf_core: 20000 nearest-palette searches in 6.5 ms
+perf_core: 20000 nearest-palette searches in 6.6 ms
 OK: performance/integrity run passed
 ```
 
@@ -45,9 +46,9 @@ The GUI test starts the editor on a scratch Xvfb display and drives it with
 Measured run:
 
 ```text
-gui_perf: 20 tabs in 8884 ms (423 ms/tab)
-gui_perf: 40 random strokes + 4 undos in 202 ms
-gui_perf: RSS 157628 kB, screenshot build/gui-perf/gui-perf.png
+gui_perf: 20 tabs in 8897 ms (423 ms/tab)
+gui_perf: 40 random strokes + 4 undos in 197 ms
+gui_perf: RSS 159088 kB, screenshot build/gui-perf/gui-perf.png
 ok: GUI stress test passed
 ```
 

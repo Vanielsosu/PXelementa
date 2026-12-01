@@ -13,6 +13,12 @@ static void check(bool cond, const char *message) {
     }
 }
 
+static bool allowed_color(PFColor c) {
+    return (c.r == 255 && c.g == 0 && c.b == 0) ||
+           (c.g == 255 && c.r == 0 && c.b == 0) ||
+           (c.b == 255 && c.r == 0 && c.g == 0);
+}
+
 int main(void) {
     PFPaletteBook book;
     memset(&book, 0, sizeof(book));
@@ -53,10 +59,7 @@ int main(void) {
     for (int y = 0; y < 64 && !differs; y++) {
         for (int x = 0; x < 64; x++) {
             PFColor c = pf_image_get(image, x, y);
-            bool allowed = (c.r == 255 && c.g == 0 && c.b == 0) ||
-                           (c.g == 255 && c.r == 0 && c.b == 0) ||
-                           (c.b == 255 && c.r == 0 && c.g == 0);
-            if (!allowed) {
+            if (!allowed_color(c)) {
                 differs = true;
                 break;
             }
@@ -73,6 +76,27 @@ int main(void) {
     int scatter = pf_noise_generate(image, 0, 0, 63, 63, palette, colors, 100,
                                     false, 4, 1u);
     check(scatter == 64 * 64, "scatter density 100 covers canvas");
+
+    const PFNoiseAlgorithm algorithms[] = {PF_NOISE_VORONOI,
+                                           PF_NOISE_TURBULENCE};
+    for (size_t a = 0; a < sizeof(algorithms) / sizeof(algorithms[0]); a++) {
+        pf_image_clear(image);
+        int generated = pf_noise_generate_ex(image, 0, 0, 63, 63, palette,
+                                             colors, 60, algorithms[a], 6,
+                                             424242u);
+        check(generated > 0, "algorithm generated pixels");
+        bool bad = false;
+        for (int y = 0; y < 64 && !bad; y++) {
+            for (int x = 0; x < 64; x++) {
+                PFColor c = pf_image_get(image, x, y);
+                if (c.a != 0 && !allowed_color(c)) {
+                    bad = true;
+                    break;
+                }
+            }
+        }
+        check(!bad, "algorithm uses palette colours only");
+    }
 
     pf_image_free(image);
     if (failures) {

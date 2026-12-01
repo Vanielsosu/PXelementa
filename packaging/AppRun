@@ -1,0 +1,6 @@
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+export PXELEMENTA_ICONS="$HERE/usr/share/pxelementa/icons"
+export PXELEMENTA_SETTINGS="$HERE/usr/bin/pxelementa-settings"
+export GDK_BACKEND="${GDK_BACKEND:-x11}"
+exec "$HERE/usr/bin/pxelementa" "$@"

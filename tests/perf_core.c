@@ -100,11 +100,11 @@ int main(int argc, char **argv) {
             int area = w * h;
             int density = rnd_range(1, 100);
             int cell = rnd_range(1, 16);
+            PFNoiseAlgorithm algorithm = (PFNoiseAlgorithm)(round % 4);
             pf_image_fill(image, pf_color_rgba(0, 0, 0, 0));
-            int painted = pf_noise_generate(image, 0, 0, w - 1, h - 1,
-                                            nearest, ncolors, density,
-                                            (round % 2) == 0, cell,
-                                            rnd());
+            int painted = pf_noise_generate_ex(image, 0, 0, w - 1, h - 1,
+                                               nearest, ncolors, density,
+                                               algorithm, cell, rnd());
             if (painted < 0 || painted > area) {
                 failures++;
             }

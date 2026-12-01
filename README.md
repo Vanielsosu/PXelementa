@@ -12,17 +12,22 @@ the same `settings.json` the editor watches, so settings apply live.
   from the New Project dialog.
 - **Tabs** — every open image gets its own tab with an independent undo/redo
   history (64 snapshots per image).
-- **Tools with pixel-art icons** — pencil, eraser, flood fill, colour picker
-  and a rectangular selection tool, with brush sizes 1–8.
-- **Selections and fills** — drag a selection with `S`, fill it with
-  `Ctrl+BackSpace`, select everything with `Ctrl+A`, or cancel it with `Esc`;
-  painting, filling and noise all respect the selection.
+- **Six tools with pixel-art icons** — pencil, eraser, flood fill, colour
+  picker, rectangular selection and a magic wand (smart selection), with brush
+  sizes 1–8.
+- **Selections and fills** — drag a selection with `S`, click a colour region
+  with the wand (`W`), fill with `Ctrl+BackSpace`, select everything with
+  `Ctrl+A`, or cancel with `Esc`. **Fill selection by colour** opens a palette
+  swatch dialog and fills the selected pixels with the chosen shade; painting,
+  filling and noise all respect the selection.
 - **Context menu** — right-click the canvas for undo/redo, select all, cancel
-  selection, fill selection, noise, zoom and save/export.
+  selection, fill selection, fill selection by colour, noise, zoom and
+  save/export.
 - **Noise generator** — scatter palette colours over the whole canvas or the
-  selection, either per-pixel or as smooth coherent blobs, using palette
-  colours, your primary/secondary colour, or the N nearest colours to the
-  current primary (with automatic closest-colour fallback).
+  selection with four algorithms: uniform scatter, smooth coherent blobs,
+  Voronoi cells and turbulent clouds. Colour sources: palette colours, your
+  primary/secondary colour, or the N nearest colours to the current primary
+  (with automatic closest-colour fallback).
 - **17 colour books, 8–30 shades each** — PICO-8, Sweetie 16, DawnBringer 24,
   DawnBringer 16, Endesga 16, AAP-16, Vinik24, Nyx8, SLSO8, Arne 16,
   Steam Lords, Nanner 16, Borkfest, PXelementa 30, Sunset 20, Ocean 20 and
@@ -43,8 +48,9 @@ the same `settings.json` the editor watches, so settings apply live.
 - **Default project folder** — Save and Export dialogs open in
   `~/Documents/pxelem` (created automatically; override with
   `PXELEMENTA_OUTPUT_DIR`).
-- **Pixel-art icons** — 16x16 hand-drawn PNG icons in the approved PXelementa
-  slate/cream style, baked from `tools/make_icons.py` and shipped in `icons/`.
+- **Pixel-art icons and app icon** — 16x16 hand-drawn PNG icons in the approved
+  PXelementa slate/cream style, plus the 512/256/128 px PXelementa application
+  icon, baked from `tools/make_icons.py` and `tools/make_app_icon.py`.
 - **Dark, compact UI** — header bar for new/open/save/undo/redo/export/settings,
   sidebar for tools and colours, status bar with canvas size and cursor pixel.
 
@@ -52,7 +58,11 @@ the same `settings.json` the editor watches, so settings apply live.
 
 ![Right-click context menu](docs/screenshots/context-menu.png)
 
-![Selection and fill](docs/screenshots/selection.png)
+![Rectangular selection and fill](docs/screenshots/selection.png)
+
+![Magic wand smart selection](docs/screenshots/wand-selection.png)
+
+![Fill selection by colour](docs/screenshots/fill-selection-colour.png)
 
 ![Noise dialog](docs/screenshots/noise-dialog.png)
 
@@ -108,6 +118,24 @@ warning about the settings application.
 ./build/pxelementa --open art.tga   # open an existing project
 ```
 
+## Install as AppImage
+
+A release AppImage is built with:
+
+```sh
+./packaging/build-appimage.sh
+# build/PXelementa-x86_64.AppImage
+```
+
+The AppImage needs the system GTK 3 and libpng libraries (and the usual .NET
+native dependencies such as libicu for the settings window). Make it
+executable and run it directly:
+
+```sh
+chmod +x PXelementa-x86_64.AppImage
+./PXelementa-x86_64.AppImage
+```
+
 Open the settings window from the editor's **Settings** header button (or with
 `Ctrl+,`), from the application menu, or run `build/settings/pxelementa-settings`
 directly.
@@ -118,6 +146,7 @@ directly.
 | --- | --- |
 | `B` / `E` / `G` / `I` | pencil / eraser / fill (paint bucket) / picker |
 | `S` | rectangular selection |
+| `W` | magic wand (smart selection by colour) |
 | `Ctrl+A` / `Esc` | select all / cancel selection |
 | `Ctrl+BackSpace` | fill the current selection with the primary colour |
 | `Ctrl+Shift+N` | generate noise |
@@ -141,7 +170,8 @@ Mouse: the left button paints with the primary colour; the right button opens
 the canvas context menu. `Ctrl` + mouse wheel zooms. Right-clicking a palette
 swatch picks the secondary colour. Drag with the Select tool to mark a
 rectangle; the dashed gold outline stays until you cancel the selection with
-`Esc`, fill it, or start a new one.
+`Esc`, fill it, or start a new one. The magic wand selects the contiguous
+region of exactly matching colours under the pointer.
 
 ## Project format
 
@@ -227,7 +257,8 @@ settings/  C#/GtkSharp settings window, JSON mirror, palettes and translations
 tests/     dependency-free C test binary
 scripts/   test and headless GUI smoke-test scripts
 samples/   sample TGA projects
-icons/     16x16 pixel-art UI icons (generated by tools/make_icons.py)
+icons/     16x16 pixel-art UI icons and 512/256/128 app icons (generated)
+packaging/ AppImage recipe (AppRun, .desktop file, build script)
 docs/      screenshots and icon contact sheets
 tools/     icon generators
 ```
@@ -238,6 +269,13 @@ path, a dirty flag and undo/redo image snapshots. `PFCanvas` is a custom
 grid and brush footprint, and applies strokes/flood fill to the active document.
 The settings application is deliberately a separate process; the editor watches
 the config file's modification time and reloads it without restarting.
+
+## Built with
+
+Created in DSH by DeepSeek-V4.1-Flash. Use at your own risk.
+
+The editor and settings window were built with GNU C11, GTK 3, libpng, .NET,
+GtkSharp, and the AppImage tooling. See [LICENSE](LICENSE) (MIT).
 
 ## Limitations
 
