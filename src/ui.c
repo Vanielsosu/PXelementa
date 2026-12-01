@@ -1,0 +1,1442 @@
+/*
+ * PXelementa - main window construction and dialogs.
+ */
+#include "pf_ui.h"
+
+#include <string.h>
+
+#include "pf_app.h"
+#include "pf_canvas.h"
+#include "pf_config.h"
+#include "pf_document.h"
+#include "pf_i18n.h"
+#include "pf_palette.h"
+
+#include <glib/gstdio.h>
+
+static void on_tool_toggled(GtkToggleButton *button, gpointer data);
+static void on_palette_clicked(GtkWidget *widget, GdkEventButton *event, gpointer data);
+static void on_color_changed(GtkColorButton *button, gpointer data);
+static void on_brush_changed(GtkSpinButton *spin, gpointer data);
+static void on_grid_toggled(GtkToggleButton *button, gpointer data);
+static void on_palette_book_changed(GtkComboBox *combo, gpointer data);
+static void on_switch_page(GtkNotebook *notebook, GtkWidget *page, guint page_num,
+                           gpointer data);
+static void on_tab_close_clicked(GtkButton *button, gpointer data);
+static gboolean draw_palette(GtkWidget *widget, cairo_t *cr, gpointer data);
+static gboolean draw_color(GtkWidget *widget, cairo_t *cr, gpointer data);
+static void on_welcome_size(GtkButton *button, gpointer data);
+
+#define SIDEBAR_WIDTH 262
+#define PALETTE_COLS 6
+#define PALETTE_CELL 26
+#define PALETTE_GAP 4
+#define PALETTE_PAD 6
+
+static void add_class(GtkWidget *widget, const char *klass)
+{
+    gtk_style_context_add_class(gtk_widget_get_style_context(widget), klass);
+}
+
+static char *find_icon(const char *name)
+{
+    static char *icon_dir;
+    if (!icon_dir) {
+        const char *override = g_getenv("PXELEMENTA_ICONS");
+        if (override && *override) {
+            icon_dir = g_strdup(override);
+        } else {
+            char *exe = g_file_read_link("/proc/self/exe", NULL);
+            if (exe) {
+                char *dir = g_path_get_dirname(exe);
+                char *candidate = g_build_filename(dir, "icons", NULL);
+                if (g_file_test(candidate, G_FILE_TEST_IS_DIR)) {
+                    icon_dir = g_strdup(candidate);
+                } else {
+                    char *up = g_build_filename(dir, "..", "icons", NULL);
+                    if (g_file_test(up, G_FILE_TEST_IS_DIR))
+                        icon_dir = g_strdup(up);
+                    g_free(up);
+                }
+                g_free(candidate);
+                g_free(dir);
+                g_free(exe);
+            }
+            if (!icon_dir)
+                icon_dir = g_strdup("icons");
+        }
+    }
+    char *filename = g_strdup_printf("%s.png", name);
+    char *path = g_build_filename(icon_dir, filename, NULL);
+    g_free(filename);
+    if (!g_file_test(path, G_FILE_TEST_EXISTS)) {
+        g_free(path);
+        return NULL;
+    }
+    return path;
+}
+
+static GtkWidget *pf_icon_image(const char *name)
+{
+    char *path = find_icon(name);
+    GtkWidget *image;
+    if (path) {
+        image = gtk_image_new_from_file(path);
+        g_free(path);
+    } else {
+        image = gtk_image_new_from_icon_name("image-missing", GTK_ICON_SIZE_MENU);
+    }
+    gtk_image_set_pixel_size(GTK_IMAGE(image), 16);
+    return image;
+}
+
+static void set_toolbar_label(GtkWidget *button, const char *text)
+{
+    if (!button)
+        return;
+    GtkWidget *box = gtk_bin_get_child(GTK_BIN(button));
+    if (!box || !GTK_IS_BOX(box))
+        return;
+    GList *children = gtk_container_get_children(GTK_CONTAINER(box));
+    for (GList *it = children; it; it = it->next) {
+        if (GTK_IS_LABEL(it->data)) {
+            gtk_label_set_text(GTK_LABEL(it->data), text);
+            break;
+        }
+    }
+    g_list_free(children);
+}
+
+static void apply_css(void)
+{
+    const char *css =
+        "window { background-color: #17171c; color: #e6e6ec; }\n"
+        "headerbar { background-image: none; background-color: #212128;"
+        " border-bottom: 1px solid #0d0d11; box-shadow: none; min-height: 48px; }\n"
+        "headerbar button { background-image: none; background-color: transparent;"
+        " border: 1px solid transparent; box-shadow: none; text-shadow: none;"
+        " color: #d5d5e0; padding: 4px 9px; }\n"
+        "headerbar button:hover { background-color: #2f2f3a; border-color: #3c3c4a; }\n"
+        "headerbar button:active { background-color: #3b3021; border-color: #6b5a32; }\n"
+        ".pf-title { font-weight: bold; font-size: 15px; color: #f2d28a; }\n"
+        ".pf-subtitle { font-size: 10px; color: #85858f; }\n"
+        ".sidebar { background-color: #1d1d24; border-right: 1px solid #0d0d11;"
+        " padding: 10px 12px 12px 12px; }\n"
+        ".pf-section { font-size: 10px; font-weight: bold; color: #767684;"
+        " letter-spacing: 1px; margin-top: 10px; margin-bottom: 3px; }\n"
+        "button.pf-tool { background-image: none; background-color: #26262f;"
+        " border: 1px solid #33333f; color: #cfcfda; box-shadow: none;"
+        " text-shadow: none; padding: 6px 8px; border-radius: 4px; }\n"
+        "button.pf-tool:hover { background-color: #30303b; }\n"
+        "button.pf-tool:checked { background-color: #4b3c1f; border-color: #c69a3d;"
+        " color: #ffdf9e; }\n"
+        ".pf-notebook { background-color: #17171c; }\n"
+        "paned > separator { background-color: #0d0d11; min-width: 1px; }\n"
+        "notebook header { background-color: #17171c; border: none; }\n"
+        "notebook tab { background-color: #23232b; border: 1px solid #0d0d11;"
+        " padding: 3px 6px 3px 10px; color: #a9a9b6; }\n"
+        "notebook tab:checked { background-color: #2d2d38; color: #ffffff; }\n"
+        "button.pf-tab-close { background-image: none; background-color: transparent;"
+        " border: none; box-shadow: none; padding: 0 2px; min-width: 16px; min-height: 16px; }\n"
+        "button.pf-tab-close:hover { background-color: #513333; border-radius: 3px; }\n"
+        ".statusbar { background-color: #19191f; border-top: 1px solid #0d0d11;"
+        " padding: 3px 10px; }\n"
+        ".pf-status { color: #a8a8b6; font-size: 11px; }\n"
+        ".pf-coords { color: #ffcd76; font-size: 11px; font-family: monospace; }\n"
+        ".pf-zoom { color: #d8d8e2; font-size: 11px; font-family: monospace; }\n"
+        "button.pf-zoom { background-image: none; background-color: #26262f;"
+        " border: 1px solid #33333f; color: #d8d8e2; padding: 0 7px; min-height: 18px;"
+        " box-shadow: none; }\n"
+        "button.pf-zoom:hover { background-color: #32323e; }\n"
+        ".pf-welcome-title { font-size: 34px; font-weight: bold; color: #f2d28a; }\n"
+        ".pf-welcome-sub { font-size: 13px; color: #9a9aa8; }\n"
+        ".pf-welcome-hint { font-size: 11px; color: #70707e; }\n"
+        "button.pf-new-size { background-image: none; background-color: #26262f;"
+        " border: 1px solid #3a3a48; color: #ececf2; padding: 10px 18px;"
+        " border-radius: 5px; font-size: 14px; box-shadow: none; }\n"
+        "button.pf-new-size:hover { background-color: #3b3021; border-color: #c69a3d;"
+        " color: #ffdf9e; }\n"
+        "checkbutton { color: #c9c9d4; }\n"
+        "combobox button { background-image: none; background-color: #26262f;"
+        " border: 1px solid #33333f; color: #d4d4de; box-shadow: none; }\n"
+        "spinbutton { background-color: #26262f; color: #d4d4de; border: 1px solid #33333f; }\n"
+        "colorbutton { border: 1px solid #3a3a48; }\n"
+        "tooltip { background-color: #2b2b34; color: #e8e8ef; }\n";
+
+    GtkCssProvider *provider = gtk_css_provider_new();
+    GError *error = NULL;
+    gtk_css_provider_load_from_data(provider, css, -1, &error);
+    if (error) {
+        g_warning("CSS parse error: %s", error->message);
+        g_clear_error(&error);
+    }
+    gtk_style_context_add_provider_for_screen(
+        gdk_screen_get_default(), GTK_STYLE_PROVIDER(provider),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(provider);
+}
+
+static GtkWidget *section_label(const char *text)
+{
+    GtkWidget *label = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+    add_class(label, "pf-section");
+    return label;
+}
+
+static GtkWidget *toolbar_button(const char *icon_name, const char *label,
+                                 const char *tooltip, const char *action)
+{
+    GtkWidget *button = gtk_button_new();
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    if (icon_name) {
+        GtkWidget *image = pf_icon_image(icon_name);
+        gtk_box_pack_start(GTK_BOX(box), image, FALSE, FALSE, 0);
+    }
+    if (label) {
+        GtkWidget *text = gtk_label_new(label);
+        gtk_box_pack_start(GTK_BOX(box), text, FALSE, FALSE, 0);
+    }
+    gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
+    gtk_container_add(GTK_CONTAINER(button), box);
+    if (tooltip)
+        gtk_widget_set_tooltip_text(button, tooltip);
+    if (action)
+        gtk_actionable_set_action_name(GTK_ACTIONABLE(button), action);
+    return button;
+}
+
+static GtkWidget *icon_button(const char *icon_name, const char *tooltip,
+                              const char *action)
+{
+    GtkWidget *button = gtk_button_new();
+    gtk_button_set_image(GTK_BUTTON(button), pf_icon_image(icon_name));
+    gtk_widget_set_tooltip_text(button, tooltip);
+    if (action)
+        gtk_actionable_set_action_name(GTK_ACTIONABLE(button), action);
+    return button;
+}
+
+static GtkWidget *build_sidebar_header(PFApp *app)
+{
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    add_class(box, "sidebar");
+    gtk_widget_set_size_request(box, SIDEBAR_WIDTH, -1);
+
+    app->section_tools = section_label(pf_tr("TOOLS"));
+    gtk_box_pack_start(GTK_BOX(box), app->section_tools, FALSE, FALSE, 0);
+    GtkWidget *tool_grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(tool_grid), 4);
+    gtk_grid_set_column_spacing(GTK_GRID(tool_grid), 4);
+    const char *tool_names[] = {"Pencil", "Eraser", "Fill", "Picker", "Select"};
+    const char *tool_tips[] = {
+        "Pencil (B): draw with the primary colour",
+        "Eraser (E): clear pixels to transparency",
+        "Fill (G): flood fill an area",
+        "Colour picker (I): pick a colour from the canvas",
+        "Select (S): drag a rectangular selection; Ctrl+A selects all"};
+    for (int i = 0; i < PF_TOOL_COUNT; i++) {
+        GtkWidget *button = gtk_toggle_button_new_with_label(pf_tr(tool_names[i]));
+        gtk_widget_set_tooltip_text(button, pf_tr(tool_tips[i]));
+        add_class(button, "pf-tool");
+        gtk_widget_set_hexpand(button, TRUE);
+        g_object_set_data(G_OBJECT(button), "pf-tool", GINT_TO_POINTER(i));
+        g_signal_connect(button, "toggled", G_CALLBACK(on_tool_toggled), app);
+        app->tool_buttons[i] = button;
+        gtk_grid_attach(GTK_GRID(tool_grid), button, i % 2, i / 2, 1, 1);
+    }
+    gtk_box_pack_start(GTK_BOX(box), tool_grid, FALSE, FALSE, 0);
+
+    GtkWidget *brush_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    app->label_brush = gtk_label_new(pf_tr("Brush size"));
+    gtk_box_pack_start(GTK_BOX(brush_row), app->label_brush, FALSE, FALSE, 0);
+    GtkWidget *spin = gtk_spin_button_new_with_range(1, 8, 1);
+    gtk_widget_set_hexpand(spin, TRUE);
+    gtk_widget_set_tooltip_text(spin, "Brush size in pixels (1-8)");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), app->brush_size);
+    g_signal_connect(spin, "value-changed", G_CALLBACK(on_brush_changed), app);
+    app->brush_spin = spin;
+    gtk_box_pack_start(GTK_BOX(brush_row), spin, TRUE, TRUE, 0);
+    gtk_widget_set_margin_top(brush_row, 8);
+    gtk_box_pack_start(GTK_BOX(box), brush_row, FALSE, FALSE, 0);
+
+    app->section_colour = section_label(pf_tr("COLOUR"));
+    gtk_box_pack_start(GTK_BOX(box), app->section_colour, FALSE, FALSE, 0);
+    GtkWidget *color_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+
+    GtkWidget *swatch_frame = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_size_request(swatch_frame, 58, 58);
+    GtkWidget *color_view = gtk_drawing_area_new();
+    gtk_widget_set_size_request(color_view, 56, 56);
+    g_signal_connect(color_view, "draw", G_CALLBACK(draw_color), app);
+    gtk_container_add(GTK_CONTAINER(swatch_frame), color_view);
+    app->color_view = color_view;
+    gtk_box_pack_start(GTK_BOX(color_row), swatch_frame, FALSE, FALSE, 0);
+
+    GtkWidget *color_info = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
+    gtk_widget_set_valign(color_info, GTK_ALIGN_CENTER);
+    GtkWidget *hex = gtk_label_new("#000000");
+    gtk_label_set_xalign(GTK_LABEL(hex), 0.0f);
+    add_class(hex, "pf-coords");
+    app->color_hex_label = hex;
+    gtk_box_pack_start(GTK_BOX(color_info), hex, FALSE, FALSE, 0);
+
+    GtkWidget *color_button = gtk_color_button_new();
+    gtk_color_chooser_set_use_alpha(GTK_COLOR_CHOOSER(color_button), FALSE);
+    gtk_widget_set_tooltip_text(color_button, "Choose a custom colour");
+    gtk_widget_set_halign(color_button, GTK_ALIGN_START);
+    g_signal_connect(color_button, "color-set", G_CALLBACK(on_color_changed), app);
+    app->color_button = color_button;
+    gtk_box_pack_start(GTK_BOX(color_info), color_button, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(color_row), color_info, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), color_row, FALSE, FALSE, 0);
+
+    app->section_palette = section_label(pf_tr("PALETTE BOOK"));
+    gtk_box_pack_start(GTK_BOX(box), app->section_palette, FALSE, FALSE, 0);
+    GtkWidget *combo = gtk_combo_box_text_new();
+    for (int i = 0; i < pf_palette_book_count(); i++) {
+        const PFPaletteBook *book = pf_palette_book_at(i);
+        char *label = g_strdup_printf("%s  (%d)", book->name, book->count);
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), label);
+        g_free(label);
+    }
+    gtk_widget_set_tooltip_text(combo, "Select a colour book (max 30 shades)");
+    g_signal_connect(combo, "changed", G_CALLBACK(on_palette_book_changed), app);
+    app->palette_combo = combo;
+    gtk_box_pack_start(GTK_BOX(box), combo, FALSE, FALSE, 0);
+
+    GtkWidget *palette_view = gtk_drawing_area_new();
+    gtk_widget_set_tooltip_text(palette_view,
+                                "Click a swatch to use it as the primary colour");
+    g_signal_connect(palette_view, "draw", G_CALLBACK(draw_palette), app);
+    gtk_widget_add_events(palette_view, GDK_BUTTON_PRESS_MASK);
+    g_signal_connect(palette_view, "button-press-event",
+                     G_CALLBACK(on_palette_clicked), app);
+    app->palette_view = palette_view;
+    gtk_box_pack_start(GTK_BOX(box), palette_view, FALSE, FALSE, 0);
+
+    app->section_shortcuts = section_label(pf_tr("SHORTCUTS"));
+    gtk_box_pack_start(GTK_BOX(box), app->section_shortcuts, FALSE, FALSE, 0);
+    GtkWidget *hint = gtk_label_new(pf_tr("B pencil  E eraser  G fill  I picker  S select\n"
+                                          "1..8 brush  # grid  Ctrl+wheel zoom\n"
+                                          "Ctrl+A select all  Ctrl+Shift+A clear\n"
+                                          "Ctrl+BackSpace fill  Ctrl+Shift+N noise\n"
+                                          "Ctrl+N new  Ctrl+S save  Ctrl+Z undo"));
+    gtk_label_set_xalign(GTK_LABEL(hint), 0.0f);
+    gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
+    add_class(hint, "pf-welcome-hint");
+    app->shortcut_label = hint;
+    gtk_box_pack_start(GTK_BOX(box), hint, FALSE, FALSE, 0);
+
+    return box;
+}
+
+static GtkWidget *build_statusbar(PFApp *app)
+{
+    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    add_class(bar, "statusbar");
+
+    GtkWidget *status = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(status), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(status, TRUE);
+    add_class(status, "pf-status");
+    app->status_label = status;
+    gtk_box_pack_start(GTK_BOX(bar), status, TRUE, TRUE, 0);
+
+    GtkWidget *coords = gtk_label_new("x: --   y: --");
+    gtk_widget_set_size_request(coords, 120, -1);
+    add_class(coords, "pf-coords");
+    app->coords_label = coords;
+    gtk_box_pack_start(GTK_BOX(bar), coords, FALSE, FALSE, 0);
+
+    GtkWidget *zoom_in = gtk_button_new_with_label("+");
+    add_class(zoom_in, "pf-zoom");
+    gtk_widget_set_tooltip_text(zoom_in, "Zoom in (Ctrl+plus)");
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(zoom_in), "app.zoom-in");
+    app->zoom_in_button = zoom_in;
+    gtk_box_pack_end(GTK_BOX(bar), zoom_in, FALSE, FALSE, 0);
+
+    GtkWidget *zoom_label = gtk_label_new("800%");
+    gtk_widget_set_size_request(zoom_label, 58, -1);
+    gtk_label_set_xalign(GTK_LABEL(zoom_label), 0.5f);
+    add_class(zoom_label, "pf-zoom");
+    app->zoom_label = zoom_label;
+    gtk_box_pack_end(GTK_BOX(bar), zoom_label, FALSE, FALSE, 0);
+
+    GtkWidget *zoom_out = gtk_button_new_with_label("-");
+    add_class(zoom_out, "pf-zoom");
+    gtk_widget_set_tooltip_text(zoom_out, "Zoom out (Ctrl+minus)");
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(zoom_out), "app.zoom-out");
+    app->zoom_out_button = zoom_out;
+    gtk_box_pack_end(GTK_BOX(bar), zoom_out, FALSE, FALSE, 0);
+
+    GtkWidget *grid = gtk_check_button_new_with_label("Grid");
+    gtk_widget_set_tooltip_text(grid, "Show pixel grid");
+    g_signal_connect(grid, "toggled", G_CALLBACK(on_grid_toggled), app);
+    app->grid_toggle = grid;
+    gtk_box_pack_end(GTK_BOX(bar), grid, FALSE, FALSE, 0);
+
+    return bar;
+}
+
+static void on_tool_toggled(GtkToggleButton *button, gpointer data)
+{
+    PFApp *app = data;
+    if (!gtk_toggle_button_get_active(button))
+        return;
+    PFTool tool = (PFTool)GPOINTER_TO_INT(
+        g_object_get_data(G_OBJECT(button), "pf-tool"));
+    pf_app_set_tool(app, tool);
+}
+
+static void on_brush_changed(GtkSpinButton *spin, gpointer data)
+{
+    PFApp *app = data;
+    app->brush_size = gtk_spin_button_get_value_as_int(spin);
+    char *msg = g_strdup_printf("Brush size: %d px", app->brush_size);
+    pf_ui_update_status(app, msg);
+    g_free(msg);
+}
+
+static void on_grid_toggled(GtkToggleButton *button, gpointer data)
+{
+    PFApp *app = data;
+    bool show = gtk_toggle_button_get_active(button);
+    if (show == app->show_grid)
+        return;
+    app->show_grid = show;
+    for (int i = 0; i < gtk_notebook_get_n_pages(GTK_NOTEBOOK(app->notebook)); i++) {
+        GtkWidget *page = gtk_notebook_get_nth_page(GTK_NOTEBOOK(app->notebook), i);
+        PFDocument *doc = g_object_get_data(G_OBJECT(page), "pf-doc");
+        if (doc)
+            pf_canvas_refresh(PF_CANVAS(doc->canvas));
+    }
+    pf_ui_update_status(app, show ? "Grid on" : "Grid off");
+}
+
+static void on_palette_book_changed(GtkComboBox *combo, gpointer data)
+{
+    PFApp *app = data;
+    int index = gtk_combo_box_get_active(combo);
+    const PFPaletteBook *book = pf_palette_book_at(index);
+    if (book)
+        pf_app_set_palette_book(app, book->name);
+}
+
+static void on_color_changed(GtkColorButton *button, gpointer data)
+{
+    PFApp *app = data;
+    GdkRGBA rgba;
+    gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(button), &rgba);
+    PFColor color = pf_color_rgba((uint8_t)(rgba.red * 255.0 + 0.5),
+                                  (uint8_t)(rgba.green * 255.0 + 0.5),
+                                  (uint8_t)(rgba.blue * 255.0 + 0.5), 255);
+    pf_app_select_color(app, color);
+}
+
+static void on_palette_clicked(GtkWidget *widget, GdkEventButton *event, gpointer data)
+{
+    (void)widget;
+    PFApp *app = data;
+    if (event->button != 1 && event->button != 3)
+        return;
+    const PFPaletteBook *book = pf_palette_book_find(app->config.palette_book);
+    if (!book)
+        book = pf_palette_book_at(0);
+    if (!book)
+        return;
+    int stride = PALETTE_CELL + PALETTE_GAP;
+    int col = (int)((event->x - PALETTE_PAD) / stride);
+    int row = (int)((event->y - PALETTE_PAD) / stride);
+    if (col < 0 || col >= PALETTE_COLS || row < 0)
+        return;
+    int cell_x = PALETTE_PAD + col * stride;
+    int cell_y = PALETTE_PAD + row * stride;
+    if (event->x < cell_x || event->x > cell_x + PALETTE_CELL ||
+        event->y < cell_y || event->y > cell_y + PALETTE_CELL)
+        return;
+    int index = row * PALETTE_COLS + col;
+    if (index < 0 || index >= book->count)
+        return;
+    if (event->button == 3) {
+        app->secondary = book->colors[index];
+        char hex[16];
+        pf_color_to_hex(app->secondary, hex);
+        char *msg = g_strdup_printf("Secondary colour %s", hex);
+        pf_ui_update_status(app, msg);
+        g_free(msg);
+        return;
+    }
+    pf_app_select_color(app, book->colors[index]);
+}
+
+static void on_switch_page(GtkNotebook *notebook, GtkWidget *page, guint page_num,
+                           gpointer data)
+{
+    (void)notebook;
+    (void)page_num;
+    PFApp *app = data;
+    PFDocument *doc = g_object_get_data(G_OBJECT(page), "pf-doc");
+    pf_app_set_active(app, doc);
+}
+
+static gboolean draw_palette(GtkWidget *widget, cairo_t *cr, gpointer data)
+{
+    PFApp *app = data;
+    GtkAllocation alloc;
+    gtk_widget_get_allocation(widget, &alloc);
+    cairo_set_source_rgb(cr, 0.10, 0.10, 0.13);
+    cairo_paint(cr);
+
+    const PFPaletteBook *book = pf_palette_book_find(app->config.palette_book);
+    if (!book)
+        return TRUE;
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
+    int stride = PALETTE_CELL + PALETTE_GAP;
+    for (int i = 0; i < book->count; i++) {
+        int col = i % PALETTE_COLS;
+        int row = i / PALETTE_COLS;
+        double x = PALETTE_PAD + col * stride;
+        double y = PALETTE_PAD + row * stride;
+        PFColor c = book->colors[i];
+        cairo_set_source_rgba(cr, c.r / 255.0, c.g / 255.0, c.b / 255.0, 1.0);
+        cairo_rectangle(cr, x, y, PALETTE_CELL, PALETTE_CELL);
+        cairo_fill(cr);
+        bool selected = pf_color_eq(c, app->primary);
+        if (selected) {
+            cairo_set_source_rgb(cr, 1.0, 0.85, 0.45);
+            cairo_set_line_width(cr, 2);
+            cairo_rectangle(cr, x + 1, y + 1, PALETTE_CELL - 2, PALETTE_CELL - 2);
+        } else {
+            cairo_set_source_rgba(cr, 0, 0, 0, 0.45);
+            cairo_set_line_width(cr, 1);
+            cairo_rectangle(cr, x + 0.5, y + 0.5, PALETTE_CELL - 1, PALETTE_CELL - 1);
+        }
+        cairo_stroke(cr);
+    }
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+    return TRUE;
+}
+
+static void paint_checker(GtkWidget *widget, cairo_t *cr)
+{
+    GtkAllocation alloc;
+    gtk_widget_get_allocation(widget, &alloc);
+    const int tile = 7;
+    for (int y = 0; y < alloc.height; y += tile) {
+        for (int x = 0; x < alloc.width; x += tile) {
+            bool light = (((x / tile) + (y / tile)) % 2) == 0;
+            if (light)
+                cairo_set_source_rgb(cr, 0.29, 0.29, 0.32);
+            else
+                cairo_set_source_rgb(cr, 0.16, 0.16, 0.18);
+            cairo_rectangle(cr, x, y, tile, tile);
+            cairo_fill(cr);
+        }
+    }
+}
+
+static gboolean draw_color(GtkWidget *widget, cairo_t *cr, gpointer data)
+{
+    PFApp *app = data;
+    GtkAllocation alloc;
+    gtk_widget_get_allocation(widget, &alloc);
+    paint_checker(widget, cr);
+    PFColor c = app->primary;
+    if (c.a > 0) {
+        cairo_set_source_rgba(cr, c.r / 255.0, c.g / 255.0, c.b / 255.0,
+                              c.a / 255.0);
+        cairo_rectangle(cr, 0, 0, alloc.width, alloc.height);
+        cairo_fill(cr);
+    }
+    cairo_set_source_rgba(cr, 0, 0, 0, 0.8);
+    cairo_set_line_width(cr, 1);
+    cairo_rectangle(cr, 0.5, 0.5, alloc.width - 1, alloc.height - 1);
+    cairo_stroke(cr);
+
+    /* Secondary colour chip in the lower-right corner. */
+    PFColor s = app->secondary;
+    int chip = 16;
+    cairo_set_source_rgba(cr, 0, 0, 0, 0.85);
+    cairo_rectangle(cr, alloc.width - chip - 3, alloc.height - chip - 3, chip + 2,
+                    chip + 2);
+    cairo_fill(cr);
+    cairo_set_source_rgba(cr, s.r / 255.0, s.g / 255.0, s.b / 255.0, 1);
+    cairo_rectangle(cr, alloc.width - chip - 2, alloc.height - chip - 2, chip, chip);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    cairo_set_line_width(cr, 1);
+    cairo_rectangle(cr, alloc.width - chip - 1.5, alloc.height - chip - 1.5, chip + 1,
+                    chip + 1);
+    cairo_stroke(cr);
+    return TRUE;
+}
+
+static GtkWidget *build_welcome_page(PFApp *app)
+{
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_halign(outer, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(outer, GTK_ALIGN_CENTER);
+    gtk_widget_set_hexpand(outer, TRUE);
+    gtk_widget_set_vexpand(outer, TRUE);
+
+    GtkWidget *inner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_halign(inner, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(inner, GTK_ALIGN_CENTER);
+
+    GtkWidget *title = gtk_label_new("PXelementa");
+    add_class(title, "pf-welcome-title");
+    gtk_box_pack_start(GTK_BOX(inner), title, FALSE, FALSE, 0);
+
+    GtkWidget *sub = gtk_label_new(pf_tr("small canvases, limited palettes, honest pixels"));
+    add_class(sub, "pf-welcome-sub");
+    app->welcome_subtitle = sub;
+    gtk_box_pack_start(GTK_BOX(inner), sub, FALSE, FALSE, 0);
+
+    GtkWidget *prompt = gtk_label_new(pf_tr("Create a new canvas"));
+    app->welcome_create = prompt;
+    gtk_box_pack_start(GTK_BOX(inner), prompt, FALSE, FALSE, 6);
+
+    GtkWidget *sizes = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_widget_set_halign(sizes, GTK_ALIGN_CENTER);
+    int values[] = {16, 32, 64};
+    for (int i = 0; i < 3; i++) {
+        char *label = g_strdup_printf("%d x %d", values[i], values[i]);
+        GtkWidget *button = gtk_button_new_with_label(label);
+        g_free(label);
+        add_class(button, "pf-new-size");
+        g_object_set_data(G_OBJECT(button), "pf-size",
+                          GINT_TO_POINTER(values[i]));
+        g_signal_connect(button, "clicked", G_CALLBACK(on_welcome_size), app);
+        gtk_box_pack_start(GTK_BOX(sizes), button, FALSE, FALSE, 0);
+    }
+    gtk_box_pack_start(GTK_BOX(inner), sizes, FALSE, FALSE, 0);
+
+    GtkWidget *or = gtk_label_new(pf_tr("or open an existing .tga project"));
+    add_class(or, "pf-welcome-hint");
+    app->welcome_or = or;
+    gtk_box_pack_start(GTK_BOX(inner), or, FALSE, FALSE, 12);
+
+    GtkWidget *open = toolbar_button("open", pf_tr("Open project..."),
+                                     pf_tr("Open a .tga project"), "app.open");
+    app->welcome_open = open;
+    gtk_widget_set_halign(open, GTK_ALIGN_CENTER);
+    gtk_box_pack_start(GTK_BOX(inner), open, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(outer), inner, FALSE, FALSE, 0);
+    return outer;
+}
+
+static void on_welcome_size(GtkButton *button, gpointer data)
+{
+    PFApp *app = data;
+    int size = GPOINTER_TO_INT(
+        g_object_get_data(G_OBJECT(button), "pf-size"));
+    pf_app_new_document(app, size, size);
+}
+
+static void apply_menu(PFApp *app)
+{
+    if (!app->menu_button)
+        return;
+    GMenu *menu = g_menu_new();
+    GMenu *edit = g_menu_new();
+    g_menu_append(edit, pf_tr("Select all (Ctrl+A)"), "app.select-all");
+    g_menu_append(edit, pf_tr("Clear selection (Ctrl+Shift+A)"), "app.select-none");
+    g_menu_append(edit, pf_tr("Fill selection (Ctrl+BackSpace)"), "app.fill-selection");
+    g_menu_append(edit, pf_tr("Generate noise..."), "app.noise");
+    g_menu_append_section(menu, NULL, G_MENU_MODEL(edit));
+    g_object_unref(edit);
+    g_menu_append(menu, pf_tr("Keyboard shortcuts"), "app.shortcuts");
+    g_menu_append(menu, pf_tr("About PXelementa"), "app.about");
+    g_menu_append(menu, pf_tr("Quit"), "app.quit");
+    gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(app->menu_button), G_MENU_MODEL(menu));
+    g_object_unref(menu);
+}
+
+void pf_ui_build(PFApp *app)
+{
+    apply_css();
+
+    GtkSettings *settings = gtk_settings_get_default();
+    g_object_set(settings, "gtk-application-prefer-dark-theme", TRUE, NULL);
+
+    app->window = gtk_application_window_new(app->application);
+    gtk_window_set_title(GTK_WINDOW(app->window), "PXelementa - Pixel Art Editor");
+    gtk_window_set_default_size(GTK_WINDOW(app->window), app->config.window_width,
+                                app->config.window_height);
+    char *app_icon = find_icon("pxelementa-app");
+    if (app_icon) {
+        gtk_window_set_icon_from_file(GTK_WINDOW(app->window), app_icon, NULL);
+        g_free(app_icon);
+    }
+    gtk_widget_set_size_request(app->window, 920, 600);
+
+    /* Header bar: brand + document subtitle. */
+    GtkWidget *header = gtk_header_bar_new();
+    gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
+    GtkWidget *title_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *title = gtk_label_new("PXelementa");
+    add_class(title, "pf-title");
+    GtkWidget *subtitle = gtk_label_new("no project open");
+    add_class(subtitle, "pf-subtitle");
+    gtk_label_set_ellipsize(GTK_LABEL(subtitle), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_widget_set_size_request(subtitle, 240, -1);
+    app->subtitle_label = subtitle;
+    gtk_box_pack_start(GTK_BOX(title_box), title, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(title_box), subtitle, FALSE, FALSE, 0);
+    gtk_header_bar_set_custom_title(GTK_HEADER_BAR(header), title_box);
+    app->header_bar = header;
+
+    GtkWidget *new_button = toolbar_button("new", pf_tr("New"),
+                                           pf_tr("New canvas (Ctrl+N)"), "app.new");
+    GtkWidget *open_button = toolbar_button("open", pf_tr("Open"),
+                                            pf_tr("Open a .tga project (Ctrl+O)"),
+                                            "app.open");
+    GtkWidget *save_button = toolbar_button("save", pf_tr("Save"),
+                                            pf_tr("Save project (Ctrl+S)"), "app.save");
+    app->save_button = save_button;
+    app->label_new = new_button;
+    app->label_open = open_button;
+    app->label_save = save_button;
+    GtkWidget *undo_button = icon_button("undo", pf_tr("Undo (Ctrl+Z)"), "app.undo");
+    GtkWidget *redo_button = icon_button("redo", pf_tr("Redo (Ctrl+Shift+Z)"),
+                                         "app.redo");
+    app->undo_button = undo_button;
+    app->redo_button = redo_button;
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), new_button);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), open_button);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), save_button);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), gtk_separator_new(GTK_ORIENTATION_VERTICAL));
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), undo_button);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), redo_button);
+
+    GtkWidget *export_button = toolbar_button("export", pf_tr("Export PNG"),
+                                              pf_tr("Export as PNG (Ctrl+E)"),
+                                              "app.export");
+    GtkWidget *settings_button = toolbar_button("settings", pf_tr("Settings"),
+                                                pf_tr("Open the settings window (Ctrl+,)"),
+                                                "app.settings");
+    app->export_button = export_button;
+    app->settings_button = settings_button;
+    app->label_export = export_button;
+    app->label_settings = settings_button;
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(header), settings_button);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(header), export_button);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(header), gtk_separator_new(GTK_ORIENTATION_VERTICAL));
+
+    GtkWidget *menu_button = gtk_menu_button_new();
+    gtk_button_set_image(GTK_BUTTON(menu_button), pf_icon_image("menu"));
+    gtk_widget_set_tooltip_text(menu_button, pf_tr("More actions"));
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(header), menu_button);
+    apply_menu(app);
+    gtk_window_set_titlebar(GTK_WINDOW(app->window), header);
+
+    /* Body: sidebar + notebook. */
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *body = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    GtkWidget *sidebar = build_sidebar_header(app);
+    gtk_paned_pack1(GTK_PANED(body), sidebar, FALSE, FALSE);
+    gtk_paned_set_position(GTK_PANED(body), SIDEBAR_WIDTH);
+
+    GtkWidget *notebook = gtk_notebook_new();
+    gtk_notebook_set_scrollable(GTK_NOTEBOOK(notebook), TRUE);
+    gtk_notebook_set_tab_pos(GTK_NOTEBOOK(notebook), GTK_POS_TOP);
+    gtk_notebook_set_show_border(GTK_NOTEBOOK(notebook), FALSE);
+    g_signal_connect(notebook, "switch-page", G_CALLBACK(on_switch_page), app);
+    add_class(notebook, "pf-notebook");
+    app->notebook = notebook;
+    gtk_widget_set_hexpand(notebook, TRUE);
+    gtk_paned_pack2(GTK_PANED(body), notebook, TRUE, FALSE);
+
+    gtk_box_pack_start(GTK_BOX(root), body, TRUE, TRUE, 0);
+    GtkWidget *statusbar = build_statusbar(app);
+    gtk_box_pack_end(GTK_BOX(root), statusbar, FALSE, FALSE, 0);
+    gtk_container_add(GTK_CONTAINER(app->window), root);
+
+    pf_ui_refresh_palette(app);
+    pf_ui_refresh_color(app);
+    pf_ui_update_actions(app);
+    pf_ui_update_zoom(app);
+    pf_ui_show_welcome(app);
+    gtk_widget_show_all(app->window);
+}
+
+void pf_ui_show_welcome(PFApp *app)
+{
+    if (app->welcome_page)
+        return;
+    GtkWidget *page = build_welcome_page(app);
+    app->welcome_page = page;
+    gtk_notebook_append_page(GTK_NOTEBOOK(app->notebook), page, NULL);
+    gtk_notebook_set_show_tabs(GTK_NOTEBOOK(app->notebook), FALSE);
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(app->notebook),
+                                  gtk_notebook_get_n_pages(GTK_NOTEBOOK(app->notebook)) - 1);
+    gtk_widget_show_all(page);
+    pf_ui_update_actions(app);
+}
+
+void pf_ui_remove_welcome(PFApp *app)
+{
+    if (!app->welcome_page)
+        return;
+    int page = gtk_notebook_page_num(GTK_NOTEBOOK(app->notebook), app->welcome_page);
+    if (page >= 0)
+        gtk_notebook_remove_page(GTK_NOTEBOOK(app->notebook), page);
+    app->welcome_page = NULL;
+}
+
+void pf_ui_attach_document(PFApp *app, PFDocument *doc)
+{
+    pf_ui_remove_welcome(app);
+    gtk_notebook_set_show_tabs(GTK_NOTEBOOK(app->notebook), TRUE);
+
+    GtkWidget *tab_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    GtkWidget *label = gtk_label_new(doc->title);
+    gtk_widget_set_tooltip_text(label,
+                                doc->path ? doc->path : "Unsaved project");
+    gtk_box_pack_start(GTK_BOX(tab_box), label, FALSE, FALSE, 0);
+    GtkWidget *close = gtk_button_new();
+    add_class(close, "pf-tab-close");
+    gtk_button_set_relief(GTK_BUTTON(close), GTK_RELIEF_NONE);
+    gtk_button_set_focus_on_click(GTK_BUTTON(close), FALSE);
+    gtk_button_set_image(GTK_BUTTON(close), pf_icon_image("close"));
+    gtk_widget_set_tooltip_text(close, "Close tab");
+    g_object_set_data(G_OBJECT(close), "pf-doc", doc);
+    g_signal_connect(close, "clicked", G_CALLBACK(on_tab_close_clicked), app);
+    gtk_box_pack_start(GTK_BOX(tab_box), close, FALSE, FALSE, 0);
+    gtk_widget_show_all(tab_box);
+
+    doc->tab_label = tab_box;
+    doc->tab_title = label;
+    doc->close_button = close;
+    int page = gtk_notebook_append_page(GTK_NOTEBOOK(app->notebook), doc->page, tab_box);
+    gtk_container_child_set(GTK_CONTAINER(app->notebook), doc->page,
+                            "tab-expand", FALSE, NULL);
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(app->notebook), page);
+    gtk_widget_show_all(doc->page);
+    pf_document_refresh_title(doc);
+    pf_ui_update_actions(app);
+    pf_ui_update_status(app, NULL);
+}
+
+static void on_tab_close_clicked(GtkButton *button, gpointer data)
+{
+    PFApp *app = data;
+    PFDocument *doc = g_object_get_data(G_OBJECT(button), "pf-doc");
+    if (doc)
+        pf_app_close_document(app, doc);
+}
+
+void pf_ui_update_tab(PFDocument *doc)
+{
+    if (!doc)
+        return;
+    char *label = g_strdup_printf("%s%s", doc->title, doc->dirty ? " •" : "");
+    if (doc->tab_title)
+        gtk_label_set_text(GTK_LABEL(doc->tab_title), label);
+    g_free(label);
+    if (doc->app && doc->app->active == doc)
+        pf_ui_update_status(doc->app, NULL);
+}
+
+void pf_ui_update_actions(PFApp *app)
+{
+    if (!app || !app->window)
+        return;
+    bool has_doc = app->active != NULL;
+    gtk_widget_set_sensitive(app->save_button, has_doc);
+    gtk_widget_set_sensitive(app->export_button, has_doc);
+    gtk_widget_set_sensitive(app->undo_button,
+                             has_doc && app->active->undo_count > 0);
+    gtk_widget_set_sensitive(app->redo_button,
+                             has_doc && app->active->redo_count > 0);
+    gtk_widget_set_sensitive(app->settings_button, TRUE);
+
+    for (int i = 0; i < PF_TOOL_COUNT; i++) {
+        GtkWidget *button = app->tool_buttons[i];
+        if (!button)
+            continue;
+        g_signal_handlers_block_by_func(button, on_tool_toggled, app);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button),
+                                     (PFTool)i == app->tool);
+        g_signal_handlers_unblock_by_func(button, on_tool_toggled, app);
+    }
+    if (app->brush_spin && !gtk_widget_has_focus(app->brush_spin))
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(app->brush_spin),
+                                  app->brush_size);
+    if (app->grid_toggle) {
+        g_signal_handlers_block_by_func(app->grid_toggle, on_grid_toggled, app);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->grid_toggle),
+                                     app->show_grid);
+        g_signal_handlers_unblock_by_func(app->grid_toggle, on_grid_toggled, app);
+    }
+    pf_ui_update_zoom(app);
+}
+
+void pf_ui_update_zoom(PFApp *app)
+{
+    if (!app)
+        return;
+    int percent = app->zoom * 100;
+    char *text = g_strdup_printf("%d%%", percent);
+    if (app->zoom_label)
+        gtk_label_set_text(GTK_LABEL(app->zoom_label), text);
+    g_free(text);
+    if (app->zoom_out_button)
+        gtk_widget_set_sensitive(app->zoom_out_button, app->zoom > 1);
+    if (app->zoom_in_button)
+        gtk_widget_set_sensitive(app->zoom_in_button, app->zoom < 32);
+    if (!app->notebook)
+        return;
+    int pages = gtk_notebook_get_n_pages(GTK_NOTEBOOK(app->notebook));
+    for (int i = 0; i < pages; i++) {
+        GtkWidget *page = gtk_notebook_get_nth_page(GTK_NOTEBOOK(app->notebook), i);
+        PFDocument *doc = g_object_get_data(G_OBJECT(page), "pf-doc");
+        if (doc && doc->canvas)
+            pf_canvas_update_layout(PF_CANVAS(doc->canvas));
+    }
+}
+
+void pf_ui_update_status(PFApp *app, const char *text)
+{
+    if (!app || !app->status_label)
+        return;
+    char *buffer;
+    if (text) {
+        buffer = g_strdup(text);
+    } else if (app->active && app->active->image) {
+        buffer = g_strdup_printf(pf_tr("Editing %s — %d x %d px%s%s"), app->active->title,
+                                 app->active->image->w, app->active->image->h,
+                                 app->active->dirty ? pf_tr(" — unsaved changes") : "",
+                                 app->active->path ? "" : pf_tr(" — not saved yet"));
+    } else {
+        buffer = g_strdup(pf_tr("Ready. Create a canvas with Ctrl+N or open a .tga file."));
+    }
+    gtk_label_set_text(GTK_LABEL(app->status_label), buffer);
+    g_free(buffer);
+
+    if (app->subtitle_label) {
+        if (app->active) {
+            char *sub = g_strdup_printf(
+                "%s%s", app->active->path ? app->active->path : "unsaved project",
+                app->active->dirty ? "  •" : "");
+            gtk_label_set_text(GTK_LABEL(app->subtitle_label), sub);
+            g_free(sub);
+        } else {
+            gtk_label_set_text(GTK_LABEL(app->subtitle_label), pf_tr("no project open"));
+        }
+    }
+}
+
+void pf_ui_update_cursor(PFApp *app, int x, int y, bool valid)
+{
+    if (!app || !app->coords_label)
+        return;
+    char *text;
+    if (valid)
+        text = g_strdup_printf("x: %2d   y: %2d", x, y);
+    else
+        text = g_strdup("x: --   y: --");
+    gtk_label_set_text(GTK_LABEL(app->coords_label), text);
+    g_free(text);
+}
+
+void pf_ui_refresh_palette(PFApp *app)
+{
+    if (!app || !app->palette_view)
+        return;
+    const PFPaletteBook *book = pf_palette_book_find(app->config.palette_book);
+    if (!book) {
+        book = pf_palette_book_at(0);
+        if (book) {
+            g_strlcpy(app->config.palette_book, book->name,
+                      sizeof(app->config.palette_book));
+        }
+    }
+    if (app->palette_combo) {
+        int index = 0;
+        g_signal_handlers_block_by_func(app->palette_combo,
+                                        on_palette_book_changed, app);
+        gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(app->palette_combo));
+        for (int i = 0; i < pf_palette_book_count(); i++) {
+            const PFPaletteBook *candidate = pf_palette_book_at(i);
+            char *text = g_strdup_printf("%s  (%d)", candidate->name,
+                                         candidate->count);
+            gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app->palette_combo),
+                                           text);
+            g_free(text);
+            if (book && candidate && g_strcmp0(candidate->name, book->name) == 0)
+                index = i;
+        }
+        gtk_combo_box_set_active(GTK_COMBO_BOX(app->palette_combo), index);
+        g_signal_handlers_unblock_by_func(app->palette_combo,
+                                          on_palette_book_changed, app);
+    }
+    if (!book)
+        return;
+    int rows = (book->count + PALETTE_COLS - 1) / PALETTE_COLS;
+    int width = PALETTE_PAD * 2 + PALETTE_COLS * PALETTE_CELL +
+                (PALETTE_COLS - 1) * PALETTE_GAP;
+    int height = PALETTE_PAD * 2 + rows * PALETTE_CELL + (rows - 1) * PALETTE_GAP;
+    gtk_widget_set_size_request(app->palette_view, width, height);
+    gtk_widget_queue_draw(app->palette_view);
+}
+
+void pf_ui_refresh_color(PFApp *app)
+{
+    if (!app)
+        return;
+    char hex[16];
+    pf_color_to_hex(app->primary, hex);
+    if (app->color_hex_label) {
+        char *text = g_strdup_printf("%s", hex);
+        gtk_label_set_text(GTK_LABEL(app->color_hex_label), text);
+        g_free(text);
+    }
+    if (app->color_view)
+        gtk_widget_queue_draw(app->color_view);
+    if (app->palette_view)
+        gtk_widget_queue_draw(app->palette_view);
+    if (app->color_button) {
+        GdkRGBA rgba = {app->primary.r / 255.0, app->primary.g / 255.0,
+                        app->primary.b / 255.0, 1.0};
+        g_signal_handlers_block_by_func(app->color_button, on_color_changed, app);
+        gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(app->color_button), &rgba);
+        g_signal_handlers_unblock_by_func(app->color_button, on_color_changed, app);
+    }
+}
+
+void pf_ui_retranslate(PFApp *app)
+{
+    if (!app || !app->window)
+        return;
+    /* Header toolbar */
+    const char *toolbar_keys[][2] = {
+        {"New", "New canvas (Ctrl+N)"},
+        {"Open", "Open a .tga project (Ctrl+O)"},
+        {"Save", "Save project (Ctrl+S)"},
+        {"Export PNG", "Export as PNG (Ctrl+E)"},
+        {"Settings", "Open the settings window (Ctrl+,)"},
+    };
+    GtkWidget *toolbar_widgets[] = {app->label_new, app->label_open, app->label_save,
+                                    app->label_export, app->label_settings};
+    for (int i = 0; i < 5; i++) {
+        set_toolbar_label(toolbar_widgets[i], pf_tr(toolbar_keys[i][0]));
+        if (toolbar_widgets[i])
+            gtk_widget_set_tooltip_text(toolbar_widgets[i], pf_tr(toolbar_keys[i][1]));
+    }
+    if (app->undo_button)
+        gtk_widget_set_tooltip_text(app->undo_button, pf_tr("Undo (Ctrl+Z)"));
+    if (app->redo_button)
+        gtk_widget_set_tooltip_text(app->redo_button, pf_tr("Redo (Ctrl+Shift+Z)"));
+    if (app->menu_button)
+        gtk_widget_set_tooltip_text(app->menu_button, pf_tr("More actions"));
+
+    /* Sidebar */
+    const char *tool_names[] = {"Pencil", "Eraser", "Fill", "Picker", "Select"};
+    const char *tool_tips[] = {
+        "Pencil (B): draw with the primary colour",
+        "Eraser (E): clear pixels to transparency",
+        "Fill (G): flood fill an area",
+        "Colour picker (I): pick a colour from the canvas",
+        "Select (S): drag a rectangular selection; Ctrl+A selects all"};
+    for (int i = 0; i < PF_TOOL_COUNT && i < 5; i++) {
+        if (app->tool_buttons[i]) {
+            gtk_button_set_label(GTK_BUTTON(app->tool_buttons[i]), pf_tr(tool_names[i]));
+            gtk_widget_set_tooltip_text(app->tool_buttons[i], pf_tr(tool_tips[i]));
+        }
+    }
+    if (app->section_tools)
+        gtk_label_set_text(GTK_LABEL(app->section_tools), pf_tr("TOOLS"));
+    if (app->section_colour)
+        gtk_label_set_text(GTK_LABEL(app->section_colour), pf_tr("COLOUR"));
+    if (app->section_palette)
+        gtk_label_set_text(GTK_LABEL(app->section_palette), pf_tr("PALETTE BOOK"));
+    if (app->section_shortcuts)
+        gtk_label_set_text(GTK_LABEL(app->section_shortcuts), pf_tr("SHORTCUTS"));
+    if (app->label_brush)
+        gtk_label_set_text(GTK_LABEL(app->label_brush), pf_tr("Brush size"));
+    if (app->shortcut_label)
+        gtk_label_set_text(GTK_LABEL(app->shortcut_label),
+                           pf_tr("B pencil  E eraser  G fill  I picker  S select\n"
+                                 "1..8 brush  # grid  Ctrl+wheel zoom\n"
+                                 "Ctrl+A select all  Ctrl+Shift+A clear\n"
+                                 "Ctrl+BackSpace fill  Ctrl+Shift+N noise\n"
+                                 "Ctrl+N new  Ctrl+S save  Ctrl+Z undo"));
+    if (app->brush_spin)
+        gtk_widget_set_tooltip_text(app->brush_spin, pf_tr("Brush size in pixels (1-8)"));
+    if (app->palette_combo)
+        gtk_widget_set_tooltip_text(app->palette_combo,
+                                    pf_tr("Select a colour book (max 30 shades)"));
+    if (app->palette_view)
+        gtk_widget_set_tooltip_text(app->palette_view,
+                                    pf_tr("Click a swatch to use it as the primary colour"));
+    if (app->color_button)
+        gtk_widget_set_tooltip_text(app->color_button, pf_tr("Choose a custom colour"));
+    if (app->grid_toggle)
+        gtk_widget_set_tooltip_text(app->grid_toggle, pf_tr("Show pixel grid"));
+
+    /* Welcome page */
+    if (app->welcome_subtitle)
+        gtk_label_set_text(GTK_LABEL(app->welcome_subtitle),
+                           pf_tr("small canvases, limited palettes, honest pixels"));
+    if (app->welcome_create)
+        gtk_label_set_text(GTK_LABEL(app->welcome_create), pf_tr("Create a new canvas"));
+    if (app->welcome_or)
+        gtk_label_set_text(GTK_LABEL(app->welcome_or),
+                           pf_tr("or open an existing .tga project"));
+    if (app->welcome_open) {
+        set_toolbar_label(app->welcome_open, pf_tr("Open project..."));
+        gtk_widget_set_tooltip_text(app->welcome_open, pf_tr("Open a .tga project"));
+    }
+    apply_menu(app);
+    pf_ui_update_status(app, NULL);
+}
+
+/* ------------------------------------------------------------------ */
+/* Dialogs                                                             */
+/* ------------------------------------------------------------------ */
+
+void pf_ui_error(PFApp *app, const char *title, const char *message)
+{
+    GtkWidget *dialog = gtk_message_dialog_new(
+        GTK_WINDOW(app->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE, "%s", title);
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s",
+                                             message ? message : "Unknown error");
+    gtk_dialog_run(GTK_DIALOG(dialog));
+    gtk_widget_destroy(dialog);
+}
+
+void pf_ui_info(PFApp *app, const char *title, const char *message)
+{
+    GtkWidget *dialog = gtk_message_dialog_new(
+        GTK_WINDOW(app->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE, "%s", title);
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s",
+                                             message ? message : "");
+    gtk_dialog_run(GTK_DIALOG(dialog));
+    gtk_widget_destroy(dialog);
+}
+
+void pf_ui_new_dialog(PFApp *app)
+{
+    GtkWidget *dialog = gtk_dialog_new_with_buttons(
+        pf_tr("New Canvas"), GTK_WINDOW(app->window),
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, pf_tr("Cancel"),
+        GTK_RESPONSE_CANCEL, pf_tr("Create"), GTK_RESPONSE_ACCEPT, NULL);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+
+    GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_start(box, 20);
+    gtk_widget_set_margin_end(box, 20);
+    gtk_widget_set_margin_top(box, 14);
+    gtk_widget_set_margin_bottom(box, 14);
+    gtk_box_pack_start(GTK_BOX(box),
+                       gtk_label_new(pf_tr("Choose a canvas size for the new project:")),
+                       FALSE, FALSE, 0);
+
+    GtkWidget *first = gtk_radio_button_new_with_label(
+        NULL, pf_tr("16 x 16   tiny icon"));
+    GtkWidget *second = gtk_radio_button_new_with_label_from_widget(
+        GTK_RADIO_BUTTON(first), pf_tr("32 x 32   small sprite"));
+    GtkWidget *third = gtk_radio_button_new_with_label_from_widget(
+        GTK_RADIO_BUTTON(first), pf_tr("64 x 64   classic canvas"));
+    g_object_set_data(G_OBJECT(first), "pf-size", GINT_TO_POINTER(16));
+    g_object_set_data(G_OBJECT(second), "pf-size", GINT_TO_POINTER(32));
+    g_object_set_data(G_OBJECT(third), "pf-size", GINT_TO_POINTER(64));
+    gtk_box_pack_start(GTK_BOX(box), first, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), second, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), third, FALSE, FALSE, 0);
+    if (app->config.default_grid == 16)
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(first), TRUE);
+    else if (app->config.default_grid == 64)
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(third), TRUE);
+    else
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(second), TRUE);
+
+    gtk_box_pack_start(GTK_BOX(area), box, TRUE, TRUE, 0);
+    gtk_widget_show_all(dialog);
+    GtkWidget *generate = gtk_dialog_get_widget_for_response(
+        GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+    if (generate)
+        gtk_widget_grab_focus(generate);
+
+    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        int size = 32;
+        if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(first)))
+            size = 16;
+        else if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(third)))
+            size = 64;
+        gtk_widget_destroy(dialog);
+        pf_app_new_document(app, size, size);
+    } else {
+        gtk_widget_destroy(dialog);
+    }
+}
+
+void pf_ui_noise_dialog(PFApp *app)
+{
+    PFDocument *doc = app ? app->active : NULL;
+    if (!doc || !doc->image)
+        return;
+
+    GtkWidget *dialog = gtk_dialog_new_with_buttons(
+        pf_tr("Generate Noise"), GTK_WINDOW(app->window),
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, pf_tr("Cancel"),
+        GTK_RESPONSE_CANCEL, pf_tr("Generate"), GTK_RESPONSE_ACCEPT, NULL);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+
+    GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_start(box, 20);
+    gtk_widget_set_margin_end(box, 20);
+    gtk_widget_set_margin_top(box, 14);
+    gtk_widget_set_margin_bottom(box, 14);
+
+    gtk_box_pack_start(GTK_BOX(box),
+                       gtk_label_new(pf_tr("Scatter palette colours over a region.")),
+                       FALSE, FALSE, 0);
+
+    GtkWidget *amount_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_box_pack_start(GTK_BOX(amount_row), gtk_label_new(pf_tr("Noise amount (%)")),
+                       FALSE, FALSE, 0);
+    GtkWidget *amount = gtk_spin_button_new_with_range(1, 100, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(amount), 15);
+    gtk_widget_set_hexpand(amount, TRUE);
+    gtk_box_pack_start(GTK_BOX(amount_row), amount, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), amount_row, FALSE, FALSE, 0);
+
+    GtkWidget *whole = gtk_radio_button_new_with_label(
+        NULL, pf_tr("Whole canvas"));
+    GtkWidget *selection = gtk_radio_button_new_with_label_from_widget(
+        GTK_RADIO_BUTTON(whole), pf_tr("Selection only"));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(whole), TRUE);
+    if (!doc->sel_active)
+        gtk_widget_set_sensitive(selection, FALSE);
+    else
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(selection), TRUE);
+    gtk_box_pack_start(GTK_BOX(box), whole, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), selection, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(area), box, TRUE, TRUE, 0);
+    gtk_widget_show_all(dialog);
+    GtkWidget *generate = gtk_dialog_get_widget_for_response(
+        GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+    if (generate)
+        gtk_widget_grab_focus(generate);
+
+    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        int density = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(amount));
+        bool use_selection = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(selection)) &&
+                             doc->sel_active;
+        int x0 = 0;
+        int y0 = 0;
+        int x1 = doc->image->w - 1;
+        int y1 = doc->image->h - 1;
+        if (use_selection) {
+            x0 = doc->sel_x0 < doc->sel_x1 ? doc->sel_x0 : doc->sel_x1;
+            x1 = doc->sel_x0 > doc->sel_x1 ? doc->sel_x0 : doc->sel_x1;
+            y0 = doc->sel_y0 < doc->sel_y1 ? doc->sel_y0 : doc->sel_y1;
+            y1 = doc->sel_y0 > doc->sel_y1 ? doc->sel_y0 : doc->sel_y1;
+        }
+        const PFPaletteBook *book = pf_palette_book_find(app->config.palette_book);
+        if (!book)
+            book = pf_palette_book_at(0);
+        if (book && book->count > 0) {
+            pf_document_push_undo(doc);
+            int painted = 0;
+            for (int y = y0; y <= y1; y++) {
+                for (int x = x0; x <= x1; x++) {
+                    if ((int)g_random_int_range(0, 100) >= density)
+                        continue;
+                    PFColor color = book->colors[g_random_int_range(0, book->count)];
+                    color.a = 255;
+                    pf_image_set(doc->image, x, y, color);
+                    painted++;
+                }
+            }
+            pf_document_mark_dirty(doc);
+            if (doc->canvas)
+                pf_canvas_refresh(PF_CANVAS(doc->canvas));
+            pf_ui_update_actions(app);
+            char *message = g_strdup_printf(pf_tr("Noise: %d px scattered"), painted);
+            pf_ui_update_status(app, message);
+            g_free(message);
+        }
+    }
+    gtk_widget_destroy(dialog);
+}
+
+static GtkWidget *new_file_chooser(PFApp *app, const char *title,
+                                   GtkFileChooserAction action,
+                                   const char *accept_label)
+{
+    GtkWidget *dialog = gtk_file_chooser_dialog_new(
+        title, GTK_WINDOW(app->window), action, pf_tr("Cancel"), GTK_RESPONSE_CANCEL,
+        accept_label, GTK_RESPONSE_ACCEPT, NULL);
+    gtk_file_chooser_set_local_only(GTK_FILE_CHOOSER(dialog), TRUE);
+
+    GtkFileFilter *tga = gtk_file_filter_new();
+    gtk_file_filter_set_name(tga, pf_tr("TGA projects (*.tga)"));
+    gtk_file_filter_add_pattern(tga, "*.tga");
+    gtk_file_filter_add_pattern(tga, "*.TGA");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), tga);
+
+    GtkFileFilter *png = gtk_file_filter_new();
+    gtk_file_filter_set_name(png, pf_tr("PNG images (*.png)"));
+    gtk_file_filter_add_pattern(png, "*.png");
+    gtk_file_filter_add_pattern(png, "*.PNG");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), png);
+
+    GtkFileFilter *all = gtk_file_filter_new();
+    gtk_file_filter_set_name(all, pf_tr("All files"));
+    gtk_file_filter_add_pattern(all, "*");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), all);
+
+    gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog), pf_output_dir());
+    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog), TRUE);
+    return dialog;
+}
+
+static bool ends_with_ci(const char *path, size_t length, const char *extension)
+{
+    size_t ext_length = strlen(extension);
+    return length >= ext_length &&
+           g_ascii_strncasecmp(path + length - ext_length, extension, ext_length) == 0;
+}
+
+static char *ensure_extension(const char *path, const char *extension)
+{
+    /* GTK's save dialog can append the selected filter's extension, so a
+       name typed as "art.tga" may come back as "art.tga.tga". Collapse
+       repeated trailing extensions before checking. */
+    size_t length = strlen(path);
+    size_t ext_length = strlen(extension);
+    while (length >= ext_length * 2 &&
+           ends_with_ci(path, length, extension) &&
+           ends_with_ci(path, length - ext_length, extension)) {
+        length -= ext_length;
+    }
+
+    char *clean = length == strlen(path) ? g_strdup(path) : g_strndup(path, length);
+    if (ends_with_ci(clean, strlen(clean), extension))
+        return clean;
+
+    char *with_extension = g_strdup_printf("%s%s", clean, extension);
+    g_free(clean);
+    return with_extension;
+}
+
+void pf_ui_open_dialog(PFApp *app)
+{
+    GtkWidget *dialog = new_file_chooser(app, pf_tr("Open TGA project"),
+                                         GTK_FILE_CHOOSER_ACTION_OPEN, pf_tr("Open"));
+    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        char *filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+        gtk_widget_destroy(dialog);
+        pf_app_open_path(app, filename);
+        g_free(filename);
+    } else {
+        gtk_widget_destroy(dialog);
+    }
+}
+
+bool pf_ui_save_as_dialog(PFApp *app, PFDocument *doc)
+{
+    if (!doc)
+        return FALSE;
+
+    GtkWidget *dialog = new_file_chooser(app, pf_tr("Save project as"),
+                                         GTK_FILE_CHOOSER_ACTION_SAVE, pf_tr("Save"));
+    char *suggested = g_strdup_printf("%s.tga", doc->title);
+    gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), suggested);
+    g_free(suggested);
+
+    bool saved = FALSE;
+    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        char *filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+        char *path = ensure_extension(filename, ".tga");
+        g_free(filename);
+        if (pf_document_save_to(doc, path)) {
+            saved = TRUE;
+            pf_ui_update_status(app, pf_tr("Project saved"));
+        } else {
+            pf_ui_error(app, pf_tr("Could not save project"), pf_document_last_error());
+        }
+        g_free(path);
+    }
+    gtk_widget_destroy(dialog);
+    return saved;
+}
+
+bool pf_ui_save_dialog(PFApp *app, PFDocument *doc)
+{
+    if (!doc)
+        return FALSE;
+    if (doc->path)
+        return pf_document_save(doc);
+    return pf_ui_save_as_dialog(app, doc);
+}
+
+bool pf_ui_export_dialog(PFApp *app, PFDocument *doc)
+{
+    if (!doc)
+        return FALSE;
+    GtkWidget *dialog = new_file_chooser(app, pf_tr("Export PNG"),
+                                         GTK_FILE_CHOOSER_ACTION_SAVE, pf_tr("Export"));
+    char *suggested;
+    if (doc->path) {
+        char *base = g_path_get_basename(doc->path);
+        char *dot = strrchr(base, '.');
+        if (dot)
+            *dot = '\0';
+        suggested = g_strdup_printf("%s.png", base);
+        g_free(base);
+    } else {
+        suggested = g_strdup_printf("%s.png", doc->title);
+    }
+    gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), suggested);
+    g_free(suggested);
+
+    bool exported = FALSE;
+    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        char *filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+        char *path = ensure_extension(filename, ".png");
+        g_free(filename);
+        if (pf_document_export_png(doc, path)) {
+            exported = TRUE;
+            char *message = g_strdup_printf(pf_tr("Exported %s"), path);
+            pf_ui_update_status(app, message);
+            g_free(message);
+        } else {
+            pf_ui_error(app, pf_tr("Could not export PNG"), pf_document_last_error());
+        }
+        g_free(path);
+    }
+    gtk_widget_destroy(dialog);
+    return exported;
+}
+
+bool pf_ui_prompt_discard(PFApp *app, PFDocument *doc)
+{
+    GtkWidget *dialog = gtk_message_dialog_new(
+        GTK_WINDOW(app->window), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+        pf_tr("Save changes to \"%s\"?"), doc->title);
+    gtk_message_dialog_format_secondary_text(
+        GTK_MESSAGE_DIALOG(dialog),
+        pf_tr("Your changes will be lost if you close the tab without saving."));
+    gtk_dialog_add_buttons(GTK_DIALOG(dialog), pf_tr("Cancel"), GTK_RESPONSE_CANCEL,
+                           pf_tr("Discard"), GTK_RESPONSE_NO, pf_tr("Save"),
+                           GTK_RESPONSE_YES, NULL);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_YES);
+    int response = gtk_dialog_run(GTK_DIALOG(dialog));
+    gtk_widget_destroy(dialog);
+    if (response == GTK_RESPONSE_YES)
+        return pf_ui_save_dialog(app, doc);
+    return response == GTK_RESPONSE_NO;
+}

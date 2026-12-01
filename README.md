@@ -1,0 +1,218 @@
+# PXelementa
+
+A small, focused pixel-art editor for Linux. The editor is written in C with
+GTK 3; its configuration window is a separate Gtk# (C#) application that edits
+the same `settings.json` the editor watches, so settings apply live.
+
+![PXelementa editor](docs/screenshots/editor.png)
+
+## Features
+
+- **Fixed, honest canvases** — create 16 x 16, 32 x 32 or 64 x 64 projects
+  from the New Project dialog.
+- **Tabs** — every open image gets its own tab with an independent undo/redo
+  history (64 snapshots per image).
+- **Tools** — pencil, eraser (also right mouse button), flood fill, colour
+  picker and a rectangular selection tool, with brush sizes 1–8.
+- **Selections and fills** — drag a selection with `S`, fill it with
+  `Ctrl+BackSpace`, select everything with `Ctrl+A`, or clear it with
+  `Ctrl+Shift+A`; painting, filling and noise all respect the selection.
+- **Noise generator** — `Ctrl+Shift+N` scatters palette colours at a chosen
+  density over the whole canvas or just the selection (undoable).
+- **17 colour books, 8–30 shades each** — PICO-8, Sweetie 16, DawnBringer 24,
+  DawnBringer 16, Endesga 16, AAP-16, Vinik24, Nyx8, SLSO8, Arne 16,
+  Steam Lords, Nanner 16, Borkfest, PXelementa 30, Sunset 20, Ocean 20 and
+  Forest 24. Primary and secondary colours, plus a free colour picker.
+- **Custom palettes** — create your own books (2–30 colours) in the settings
+  window; they appear in the editor palette list on save.
+- **Ten UI languages** — English, Español, 中文, हिन्दी, العربية, Português,
+  Русский, 日本語, Français and Deutsch, switchable in settings.
+- **Clear pixel grid** — checkerboard transparency, per-pixel grid lines,
+  zoom 100 %–3200 % with `Ctrl` + mouse wheel.
+- **TGA projects, PNG export** — projects are 32-bit uncompressed TGA files
+  (top-left origin, alpha preserved); `Export PNG` writes 32-bit RGBA PNG.
+- **Separate settings window** — a C#/GtkSharp application for language, canvas
+  defaults, brush size, zoom, grid visibility, palette book with a live palette
+  preview, custom palettes, checkerboard colours, output folder and default
+  window size. The running editor reloads the file automatically.
+- **Default project folder** — Save and Export dialogs open in
+  `~/Documents/pxelem` (created automatically; override with
+  `PXELEMENTA_OUTPUT_DIR`).
+- **Pixel-art icons** — 16x16 hand-drawn PNG icons in the approved PXelementa
+  slate/cream style, baked from `tools/make_icons.py` and shipped in `icons/`.
+- **Dark, compact UI** — header bar for new/open/save/undo/redo/export/settings,
+  sidebar for tools and colours, status bar with canvas size and cursor pixel.
+
+![Editor with tabs](docs/screenshots/editor-tabs.png)
+
+![Settings window](docs/screenshots/settings.png)
+
+## Requirements
+
+- Linux with GTK 3 and libpng development headers
+- a C11 compiler (`gcc`)
+- .NET SDK 8 or newer (developed with .NET 10) for the settings window
+- optional for the GUI smoke test: `Xvfb`, `xdotool`, `ffmpeg`
+
+Arch Linux:
+
+```sh
+sudo pacman -S gtk3 libpng dotnet-sdk
+```
+
+Debian/Ubuntu:
+
+```sh
+sudo apt install build-essential libgtk-3-dev libpng-dev dotnet-sdk-8.0
+```
+
+## Build
+
+```sh
+./build.sh                 # builds both the C editor and the C# settings app
+./build.sh --editor-only   # editor only
+```
+
+Output:
+
+```text
+build/pxelementa                    # the editor
+build/settings/pxelementa-settings  # the settings window
+```
+
+If `dotnet` is missing, `build.sh` still builds the editor and prints a
+warning about the settings application.
+
+## Run
+
+```sh
+./build/pxelementa                  # empty workspace with welcome page
+./build/pxelementa --new 64         # start with a 64 x 64 canvas
+./build/pxelementa --open art.tga   # open an existing project
+```
+
+Open the settings window from the editor's **Settings** header button (or with
+`Ctrl+,`), from the application menu, or run `build/settings/pxelementa-settings`
+directly.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `B` / `E` / `G` / `I` | pencil / eraser / fill (paint bucket) / picker |
+| `S` | rectangular selection |
+| `Ctrl+A` / `Ctrl+Shift+A` | select all / clear selection |
+| `Ctrl+BackSpace` | fill the current selection with the primary colour |
+| `Ctrl+Shift+N` | generate noise |
+| `1` – `8` | brush size |
+| `#` | toggle the pixel grid |
+| `Ctrl+N` | new project |
+| `Ctrl+O` | open TGA project |
+| `Ctrl+S` | save |
+| `Ctrl+Shift+S` | save as |
+| `Ctrl+E` | export PNG |
+| `Ctrl+Z` / `Ctrl+Shift+Z` or `Ctrl+Y` | undo / redo |
+| `Ctrl++` / `Ctrl+-` | zoom in / out |
+| `Ctrl+,` | settings |
+| `Ctrl+W` | close tab |
+| `Ctrl+Q` | quit (asks about unsaved tabs) |
+
+Mouse: left button paints with the primary colour, right button erases to
+transparency (and with the fill tool clears the connected area), `Ctrl` +
+wheel zooms. Right-clicking a palette swatch picks the secondary colour. Drag
+with the Select tool to mark a rectangle; the dashed gold outline stays until
+you clear it.
+
+## Project format
+
+Projects are saved as 32-bit true-colour **TGA** images with an alpha channel
+and a top-left origin. The loader also accepts 24/32-bit uncompressed and RLE
+(type 2 and type 10) TGA files with any origin, so images from other tools can
+be imported. PNG export always writes 32-bit RGBA and preserves transparency.
+
+## Settings and configuration
+
+The C editor and the C# window share one small JSON file:
+
+- `$PXELEMENTA_CONFIG` if set (full path to the file), otherwise
+- `$XDG_CONFIG_HOME/pxelem/settings.json`, otherwise
+- `~/.config/pxelem/settings.json`.
+
+The settings app finds the file through the same rules, so launching it from
+the editor always edits the active configuration.
+
+```json
+{
+  "default_grid": 32,
+  "default_brush": 1,
+  "zoom": 8,
+  "show_grid": true,
+  "palette_book": "PICO-8",
+  "checker_light": "#3A3A40",
+  "checker_dark": "#242429",
+  "window_width": 1180,
+  "window_height": 760,
+  "language": "en",
+  "custom_palettes": "Mine=#FF0000,#00FF00,#0000FF"
+}
+```
+
+`default_grid` is one of 16/32/64, `default_brush` 1–8, `zoom` 1–32 (multiplier,
+e.g. 8 = 800 %), `language` one of `en es zh hi ar pt ru ja fr de`.
+`custom_palettes` uses the compact `Name=#RRGGBB,#RRGGBB;Name2=...` encoding.
+Palette, language, checkerboard, zoom and grid are applied to a running editor
+within a second of saving. The editor also writes the last window size to this
+file on exit.
+
+`PXELEMENTA_SETTINGS` can point at a specific settings executable when the
+editor is installed somewhere unusual; otherwise it looks for
+`settings/pxelementa-settings` next to the editor, in a source-tree
+`settings/bin/...` folder, or in `PATH`.
+
+## Samples
+
+The `samples/` folder contains two small projects in the TGA format:
+
+- `samples/sunset-32x32.tga` — a 32 x 32 PICO-8-palette sunset
+- `samples/heart-16x16.tga` — a 16 x 16 heart icon
+
+Open them with `./build/pxelementa --open samples/sunset-32x32.tga`.
+
+## Development
+
+```sh
+scripts/test.sh      # core library tests (image, palette, TGA, PNG, config)
+scripts/gui_smoke.sh # headless end-to-end UI test (Xvfb + xdotool + ffmpeg)
+```
+
+`scripts/gui_smoke.sh` opens a canvas, paints a stroke, saves a TGA, exports a
+PNG into a scratch output folder and writes screenshots into
+`docs/screenshots/`.
+
+Layout:
+
+```text
+include/   C headers (pf_image, pf_palette, pf_tga, pf_png, pf_config,
+           pf_i18n, pf_document, pf_canvas, pf_ui, pf_app)
+src/       C implementation and the GTK editor entry point
+settings/  C#/GtkSharp settings window, JSON mirror, palettes and translations
+tests/     dependency-free C test binary
+scripts/   test and headless GUI smoke-test scripts
+samples/   sample TGA projects
+icons/     16x16 pixel-art UI icons (generated by tools/make_icons.py)
+docs/      screenshots and icon contact sheets
+tools/     icon generators
+```
+
+The editor keeps one `PFDocument` per tab: an RGBA `PFImage`, an optional file
+path, a dirty flag and undo/redo image snapshots. `PFCanvas` is a custom
+`GtkDrawingArea` that maps pointer coordinates to pixels, draws the checkerboard,
+grid and brush footprint, and applies strokes/flood fill to the active document.
+The settings application is deliberately a separate process; the editor watches
+the config file's modification time and reloads it without restarting.
+
+## Limitations
+
+This is a deliberately simple editor: no layers, animation, onion skinning or
+tile maps. Canvases are capped at 512 x 512 internally and the UI is tuned for
+the 16/32/64 workflow.

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Build and run the dependency-free core test suite.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
+CC="${CC:-gcc}"
+mkdir -p "$BUILD_DIR/test-artifacts"
+
+"$CC" -std=c11 -O2 -Wall -Wextra -Wno-deprecated-declarations \
+    -I"$ROOT/include" \
+    $(pkg-config --cflags gtk+-3.0 libpng) \
+    "$ROOT/src/image.c" "$ROOT/src/palette.c" "$ROOT/src/tga.c" \
+    "$ROOT/src/png.c" "$ROOT/src/config.c" "$ROOT/src/i18n.c" \
+    "$ROOT/tests/test_core.c" \
+    -o "$BUILD_DIR/test_core" \
+    $(pkg-config --libs gtk+-3.0 libpng) -lm
+
+PXELEMENTA_CONFIG="$BUILD_DIR/test-artifacts/settings.json" "$BUILD_DIR/test_core"

@@ -1,0 +1,17 @@
+# C build output
+/build/
+/.build/
+
+# .NET build output
+settings/bin/
+settings/obj/
+*.user
+
+# Test and GUI-run scratch data
+/test-artifacts/
+/build/test-artifacts/
+/build/gui-smoke/
+
+# Editor backups
+*~
+*.tga.bak
