@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace PXelementa.Settings;
@@ -20,6 +21,7 @@ public sealed class AppConfig
     public bool ShowGrid { get; set; } = true;
     public string PaletteBook { get; set; } = "PICO-8";
     public string Language { get; set; } = "en";
+    public string Hotkeys { get; set; } = HotkeyCatalog.Defaults;
     public string CustomPalettes { get; set; } = string.Empty;
     public string CheckerLight { get; set; } = "#3A3A40";
     public string CheckerDark { get; set; } = "#242429";
@@ -145,6 +147,10 @@ public sealed class AppConfig
                         if (value.ValueKind == JsonValueKind.String)
                             config.CustomPalettes = value.GetString() ?? config.CustomPalettes;
                         break;
+                    case "hotkeys":
+                        if (value.ValueKind == JsonValueKind.String)
+                            config.Hotkeys = value.GetString() ?? config.Hotkeys;
+                        break;
                 }
             }
         }
@@ -178,7 +184,12 @@ public sealed class AppConfig
             window_height = WindowHeight,
             language = Language,
             custom_palettes = CustomPalettes,
-        }, new JsonSerializerOptions { WriteIndented = true });
+            hotkeys = Hotkeys,
+        }, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        });
 
         File.WriteAllText(temp, json + "\n");
         File.Move(temp, path, true);
@@ -196,6 +207,8 @@ public sealed class AppConfig
             Language = "en";
         if (CustomPalettes.Length > 2047)
             CustomPalettes = CustomPalettes[..2047];
+        if (Hotkeys.Length > 1023)
+            Hotkeys = Hotkeys[..1023];
         CheckerLight = IsHexColour(CheckerLight) ? CheckerLight.ToUpperInvariant() : "#3A3A40";
         CheckerDark = IsHexColour(CheckerDark) ? CheckerDark.ToUpperInvariant() : "#242429";
         WindowWidth = Math.Clamp(WindowWidth, 800, 3840);

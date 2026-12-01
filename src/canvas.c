@@ -195,6 +195,10 @@ static gboolean on_button_press(GtkWidget *widget, GdkEventButton *event)
     int x, y;
     if (!doc || !doc->image || (event->button != 1 && event->button != 3))
         return FALSE;
+    if (event->button == 3) {
+        pf_ui_show_canvas_menu(app, event);
+        return TRUE;
+    }
     if (!canvas_to_pixel(canvas, event->x, event->y, &x, &y))
         return FALSE;
 
@@ -224,15 +228,13 @@ static gboolean on_button_press(GtkWidget *widget, GdkEventButton *event)
     canvas->last_y = y;
 
     if (app->tool == PF_TOOL_FILL) {
-        PFColor color = event->button == 1 ? app->primary
-                                           : pf_color_rgba(0, 0, 0, 0);
-        flood_fill(doc, x, y, color);
+        flood_fill(doc, x, y, app->primary);
         notify_modification(canvas);
         canvas->drag = FALSE;
         return TRUE;
     }
 
-    PFColor color = app->tool == PF_TOOL_ERASER || event->button == 3
+    PFColor color = app->tool == PF_TOOL_ERASER
                         ? pf_color_rgba(0, 0, 0, 0)
                         : app->primary;
     paint_brush(canvas, x, y, color);

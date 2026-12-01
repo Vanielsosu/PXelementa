@@ -36,6 +36,12 @@ public sealed class SettingsWindow : Gtk.Window
     private int _editingIndex = -1;
     private bool _languageLock;
 
+    private Notebook _notebook = null!;
+    private Label _tabGeneral = null!;
+    private Label _tabPalettes = null!;
+    private Label _tabShortcuts = null!;
+    private readonly Dictionary<string, Entry> _hotkeyEntries = new();
+
     public SettingsWindow(AppConfig config) : base(Gtk.WindowType.Toplevel)
     {
         _config = config;
@@ -43,7 +49,7 @@ public sealed class SettingsWindow : Gtk.Window
         I18n.SetLanguage(config.Language);
 
         Title = "PXelementa Settings";
-        SetDefaultSize(600, 820);
+        SetDefaultSize(660, 760);
         Resizable = false;
         BorderWidth = 0;
         Icon = LoadWindowIcon();
@@ -57,11 +63,58 @@ public sealed class SettingsWindow : Gtk.Window
         Titlebar = header;
         _header = header;
 
-        var scroll = new ScrolledWindow { HscrollbarPolicy = PolicyType.Never };
-        var content = new Box(Orientation.Vertical, 0) { Hexpand = true };
-        scroll.Add(content);
+        _notebook = new Notebook();
+        _tabGeneral = new Label(I18n.Tr("General"));
+        _tabPalettes = new Label(I18n.Tr("Palettes"));
+        _tabShortcuts = new Label(I18n.Tr("Shortcuts"));
+        _notebook.AppendPage(BuildGeneralPage(), _tabGeneral);
+        _notebook.AppendPage(BuildPalettesPage(), _tabPalettes);
+        _notebook.AppendPage(BuildShortcutsPage(), _tabShortcuts);
 
-        var grid = new Grid
+        var footer = new Box(Orientation.Horizontal, 8) { Margin = 12 };
+        var restore = new Button(I18n.Tr("Restore defaults"));
+        restore.Clicked += (_, _) => RestoreDefaults();
+        RegisterButton("Restore defaults", restore);
+        var cancel = new Button(I18n.Tr("Cancel"));
+        cancel.Clicked += (_, _) => Close();
+        RegisterButton("Cancel", cancel);
+        var save = new Button(I18n.Tr("Save"));
+        save.CanDefault = true;
+        save.Clicked += (_, _) => SaveAndClose();
+        RegisterButton("Save", save);
+        footer.PackStart(restore, false, false, 0);
+        footer.PackEnd(save, false, false, 0);
+        footer.PackEnd(cancel, false, false, 0);
+
+        var root = new Box(Orientation.Vertical, 0);
+        root.PackStart(_notebook, true, true, 0);
+        root.PackStart(new Separator(Orientation.Horizontal), false, false, 0);
+        root.PackStart(footer, false, false, 0);
+        Add(root);
+
+        LoadCustomCombo();
+        ShowAll();
+        save.GrabDefault();
+        KeyPressEvent += (_, args) =>
+        {
+            if (args.Event.Key == Gdk.Key.Escape)
+            {
+                Close();
+                args.RetVal = true;
+            }
+            else if (args.Event.Key is Gdk.Key.s or Gdk.Key.S &&
+                     (args.Event.State & Gdk.ModifierType.ControlMask) != 0)
+            {
+                SaveAndClose();
+                args.RetVal = true;
+            }
+        };
+        Destroyed += (_, _) => Application.Quit();
+    }
+
+    private static Grid NewPageGrid()
+    {
+        return new Grid
         {
             ColumnSpacing = 12,
             RowSpacing = 8,
@@ -69,24 +122,79 @@ public sealed class SettingsWindow : Gtk.Window
             Hexpand = true,
             Halign = Align.Fill,
         };
+    }
+
+    private static Widget WrapPage(Grid grid)
+    {
+        var scroll = new ScrolledWindow
+        {
+            HscrollbarPolicy = PolicyType.Never,
+            VscrollbarPolicy = PolicyType.Automatic,
+        };
+        scroll.Add(grid);
+        return scroll;
+    }
+
+    private Widget BuildGeneralPage()
+    {
+        var grid = NewPageGrid();
         int row = 0;
 
         AddLanguageRow(grid, ref row);
         AddSection(grid, ref row, "Canvas defaults");
         AddLabeledRow(grid, ref row, "Default canvas size", BuildGridCombo());
-        AddLabeledRow(grid, ref row, "Default brush size (1-8)", BuildSpin(1, 8, config.DefaultBrush, v => _config.DefaultBrush = v));
-        AddLabeledRow(grid, ref row, "Default zoom (1-32)", BuildSpin(1, 32, config.Zoom, v => _config.Zoom = v));
-        _gridCheck = new CheckButton(I18n.Tr("Show pixel grid")) { Active = config.ShowGrid };
+        AddLabeledRow(grid, ref row, "Default brush size (1-8)",
+                      BuildSpin(1, 8, _config.DefaultBrush, v => _config.DefaultBrush = v));
+        AddLabeledRow(grid, ref row, "Default zoom (1-32)",
+                      BuildSpin(1, 32, _config.Zoom, v => _config.Zoom = v));
+        _gridCheck = new CheckButton(I18n.Tr("Show pixel grid")) { Active = _config.ShowGrid };
         _gridCheck.Toggled += (_, _) => _config.ShowGrid = _gridCheck.Active;
         AddFullRow(grid, ref row, _gridCheck);
+
+        AddSection(grid, ref row, "Transparency checkerboard");
+        AddLabeledRow(grid, ref row, "Light square (#RRGGBB)",
+                      BuildCheckerEntry(_config.CheckerLight, true));
+        AddLabeledRow(grid, ref row, "Dark square (#RRGGBB)",
+                      BuildCheckerEntry(_config.CheckerDark, false));
+        _checkerPreview = new DrawingArea { HeightRequest = 28, Hexpand = true };
+        _checkerPreview.Drawn += (_, args) => DrawCheckerPreview(args.Cr);
+        AddFullRow(grid, ref row, _checkerPreview, register: false);
+
+        AddSection(grid, ref row, "Window");
+        AddLabeledRow(grid, ref row, "Default width",
+                      BuildSpin(800, 3840, _config.WindowWidth, v => _config.WindowWidth = v));
+        AddLabeledRow(grid, ref row, "Default height",
+                      BuildSpin(560, 2160, _config.WindowHeight, v => _config.WindowHeight = v));
+
+        AddSection(grid, ref row, "Output folder");
+        var output = new Label(AppConfig.OutputDir)
+        { Xalign = 0, Wrap = true, Selectable = true };
+        AddFullRow(grid, ref row, output, register: false);
+        AddFullRow(grid, ref row,
+            MakeLabel("PNG and TGA projects are saved here by default.", true),
+            register: false);
+
+        var hint = MakeLabel(
+            "Changes to palette, checkerboard, zoom and grid apply to the running editor when you save.",
+            true);
+        hint.MarginTop = 8;
+        AddFullRow(grid, ref row, hint, register: false);
+        return WrapPage(grid);
+    }
+
+    private Widget BuildPalettesPage()
+    {
+        var grid = NewPageGrid();
+        int row = 0;
 
         AddSection(grid, ref row, "Colour book");
         var bookRow = new Box(Orientation.Horizontal, 8);
         _paletteBook = new ComboBoxText();
-        FillPaletteBookCombo(_paletteBook, config.PaletteBook);
+        FillPaletteBookCombo(_paletteBook, _config.PaletteBook);
         _paletteBook.Changed += (_, _) => OnPaletteBookChanged();
         bookRow.PackStart(_paletteBook, true, true, 0);
         AddLabeledRow(grid, ref row, "Palette book", bookRow);
+
         var previewLabel = MakeLabel("Palette preview");
         previewLabel.MarginTop = 4;
         grid.Attach(previewLabel, 0, row, 2, 1);
@@ -97,11 +205,9 @@ public sealed class SettingsWindow : Gtk.Window
 
         AddSection(grid, ref row, "Custom palettes");
         var customBox = new Box(Orientation.Vertical, 8) { MarginTop = 2 };
-        var customTop = new Box(Orientation.Horizontal, 8);
         _customCombo = new ComboBoxText();
-        customTop.PackStart(_customCombo, true, true, 0);
+        customBox.PackStart(_customCombo, false, false, 0);
         _customCombo.Changed += (_, _) => OnCustomComboChanged();
-        customBox.PackStart(customTop, false, false, 0);
 
         var nameRow = new Box(Orientation.Horizontal, 8);
         nameRow.PackStart(MakeLabel("Name"), false, false, 0);
@@ -114,7 +220,7 @@ public sealed class SettingsWindow : Gtk.Window
         {
             SelectionMode = SelectionMode.None,
             Homogeneous = true,
-            MaxChildrenPerLine = 10,
+            MaxChildrenPerLine = 12,
         };
         customBox.PackStart(_customSwatches, false, false, 0);
 
@@ -144,71 +250,72 @@ public sealed class SettingsWindow : Gtk.Window
         customBox.PackStart(_customStatus, false, false, 0);
         AddFullRow(grid, ref row, customBox, register: false);
 
-        AddSection(grid, ref row, "Transparency checkerboard");
-        AddLabeledRow(grid, ref row, "Light square (#RRGGBB)", BuildCheckerEntry(config.CheckerLight, true));
-        AddLabeledRow(grid, ref row, "Dark square (#RRGGBB)", BuildCheckerEntry(config.CheckerDark, false));
-        _checkerPreview = new DrawingArea { HeightRequest = 28, Hexpand = true };
-        _checkerPreview.Drawn += (_, args) => DrawCheckerPreview(args.Cr);
-        AddFullRow(grid, ref row, _checkerPreview, register: false);
-
-        AddSection(grid, ref row, "Window");
-        AddLabeledRow(grid, ref row, "Default width", BuildSpin(800, 3840, config.WindowWidth, v => _config.WindowWidth = v));
-        AddLabeledRow(grid, ref row, "Default height", BuildSpin(560, 2160, config.WindowHeight, v => _config.WindowHeight = v));
-
-        var output = new Label(AppConfig.OutputDir) { Xalign = 0, Wrap = true, Selectable = true };
-        AddFullRow(grid, ref row, MakeLabel("Output folder"), register: false);
-        AddFullRow(grid, ref row, output, register: false);
-        AddFullRow(grid, ref row,
-            MakeLabel("PNG and TGA projects are saved here by default.", true),
-            register: false);
-
         var hint = MakeLabel(
-            "Changes to palette, checkerboard, zoom and grid apply to the running editor when you save.",
+            "Custom palettes are written to the shared settings file when you save.",
             true);
         hint.MarginTop = 8;
         AddFullRow(grid, ref row, hint, register: false);
+        return WrapPage(grid);
+    }
 
-        content.PackStart(grid, false, false, 0);
+    private Widget BuildShortcutsPage()
+    {
+        var grid = NewPageGrid();
+        int row = 0;
 
-        var footer = new Box(Orientation.Horizontal, 8) { Margin = 12 };
-        var restore = new Button(I18n.Tr("Restore defaults"));
-        restore.Clicked += (_, _) => RestoreDefaults();
-        RegisterButton("Restore defaults", restore);
-        var cancel = new Button(I18n.Tr("Cancel"));
-        cancel.Clicked += (_, _) => Close();
-        RegisterButton("Cancel", cancel);
-        var save = new Button(I18n.Tr("Save"));
-        save.CanDefault = true;
-        save.Clicked += (_, _) => SaveAndClose();
-        RegisterButton("Save", save);
-        footer.PackStart(restore, false, false, 0);
-        footer.PackEnd(save, false, false, 0);
-        footer.PackEnd(cancel, false, false, 0);
-
-        var root = new Box(Orientation.Vertical, 0);
-        root.PackStart(scroll, true, true, 0);
-        root.PackStart(new Separator(Orientation.Horizontal), false, false, 0);
-        root.PackStart(footer, false, false, 0);
-        Add(root);
-
-        LoadCustomCombo();
-        ShowAll();
-        save.GrabDefault();
-        KeyPressEvent += (_, args) =>
+        AddSection(grid, ref row, "Application shortcuts");
+        var parsed = HotkeyCatalog.Parse(_config.Hotkeys);
+        foreach (HotkeyDef def in HotkeyCatalog.All)
         {
-            if (args.Event.Key == Gdk.Key.Escape)
+            string value = parsed.TryGetValue(def.Action, out string? saved) ? saved : def.DefaultAccel;
+            var entry = new Entry { Text = value, Hexpand = true, MaxLength = 48 };
+            entry.PlaceholderText = def.DefaultAccel;
+            _hotkeyEntries[def.Action] = entry;
+            AddLabeledRow(grid, ref row, def.Label, entry);
+        }
+        AddFullRow(grid, ref row,
+            MakeLabel("Tool keys B/E/G/I/S and brush digits 1-8 are fixed.", true),
+            register: false);
+        AddFullRow(grid, ref row,
+            MakeLabel("Use Ctrl/Shift/Alt plus a key, for example Ctrl+Shift+Z.", true),
+            register: false);
+        return WrapPage(grid);
+    }
+
+    private bool ValidateAndApplyHotkeys()
+    {
+        var values = new List<KeyValuePair<string, string>>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (HotkeyDef def in HotkeyCatalog.All)
+        {
+            if (!_hotkeyEntries.TryGetValue(def.Action, out Entry? entry))
+                continue;
+            string text = (entry.Text ?? "").Trim();
+            if (text.Length == 0)
+                continue;
+            if (!HotkeyCatalog.IsValid(text))
             {
-                Close();
-                args.RetVal = true;
+                ShowError(string.Format(I18n.Tr("Invalid shortcut: {0}"), text));
+                return false;
             }
-            else if (args.Event.Key is Gdk.Key.s or Gdk.Key.S &&
-                     (args.Event.State & Gdk.ModifierType.ControlMask) != 0)
+            if (!seen.Add(text))
             {
-                SaveAndClose();
-                args.RetVal = true;
+                ShowError(string.Format(I18n.Tr("Shortcut is used more than once: {0}"), text));
+                return false;
             }
-        };
-        Destroyed += (_, _) => Application.Quit();
+            values.Add(new KeyValuePair<string, string>(def.Action, text));
+        }
+        _config.Hotkeys = HotkeyCatalog.Encode(values);
+        return true;
+    }
+
+    private void ShowError(string message)
+    {
+        var dialog = new MessageDialog(this, DialogFlags.Modal, MessageType.Error,
+            ButtonsType.Close, message);
+        dialog.Title = "PXelementa Settings";
+        dialog.Run();
+        dialog.Destroy();
     }
 
     private static Pixbuf? LoadWindowIcon()
@@ -652,6 +759,10 @@ public sealed class SettingsWindow : Gtk.Window
         _config.CheckerDark = defaults.CheckerDark;
         _config.WindowWidth = defaults.WindowWidth;
         _config.WindowHeight = defaults.WindowHeight;
+        _config.Hotkeys = HotkeyCatalog.Defaults;
+        foreach (HotkeyDef def in HotkeyCatalog.All)
+            if (_hotkeyEntries.TryGetValue(def.Action, out Entry? entry))
+                entry.Text = def.DefaultAccel;
         FillPaletteBookCombo(_paletteBook, _config.PaletteBook);
         _palettePreview.QueueDraw();
         _checkerPreview.QueueDraw();
@@ -673,11 +784,16 @@ public sealed class SettingsWindow : Gtk.Window
         _header.Title = "PXelementa Settings";
         _header.Subtitle = I18n.Tr("Shared with the editor");
         _customStatus.Text = I18n.Tr("Edit an existing custom palette or create a new one.");
+        _tabGeneral.Text = I18n.Tr("General");
+        _tabPalettes.Text = I18n.Tr("Palettes");
+        _tabShortcuts.Text = I18n.Tr("Shortcuts");
         RebuildSwatches();
     }
 
     private void SaveAndClose()
     {
+        if (!ValidateAndApplyHotkeys())
+            return;
         _config.CustomPalettes = CustomPaletteCodec.Encode(_customPalettes);
         _config.Save();
         Close();

@@ -12,13 +12,17 @@ the same `settings.json` the editor watches, so settings apply live.
   from the New Project dialog.
 - **Tabs** — every open image gets its own tab with an independent undo/redo
   history (64 snapshots per image).
-- **Tools** — pencil, eraser (also right mouse button), flood fill, colour
-  picker and a rectangular selection tool, with brush sizes 1–8.
+- **Tools with pixel-art icons** — pencil, eraser, flood fill, colour picker
+  and a rectangular selection tool, with brush sizes 1–8.
 - **Selections and fills** — drag a selection with `S`, fill it with
-  `Ctrl+BackSpace`, select everything with `Ctrl+A`, or clear it with
-  `Ctrl+Shift+A`; painting, filling and noise all respect the selection.
-- **Noise generator** — `Ctrl+Shift+N` scatters palette colours at a chosen
-  density over the whole canvas or just the selection (undoable).
+  `Ctrl+BackSpace`, select everything with `Ctrl+A`, or cancel it with `Esc`;
+  painting, filling and noise all respect the selection.
+- **Context menu** — right-click the canvas for undo/redo, select all, cancel
+  selection, fill selection, noise, zoom and save/export.
+- **Noise generator** — scatter palette colours over the whole canvas or the
+  selection, either per-pixel or as smooth coherent blobs, using palette
+  colours, your primary/secondary colour, or the N nearest colours to the
+  current primary (with automatic closest-colour fallback).
 - **17 colour books, 8–30 shades each** — PICO-8, Sweetie 16, DawnBringer 24,
   DawnBringer 16, Endesga 16, AAP-16, Vinik24, Nyx8, SLSO8, Arne 16,
   Steam Lords, Nanner 16, Borkfest, PXelementa 30, Sunset 20, Ocean 20 and
@@ -33,8 +37,9 @@ the same `settings.json` the editor watches, so settings apply live.
   (top-left origin, alpha preserved); `Export PNG` writes 32-bit RGBA PNG.
 - **Separate settings window** — a C#/GtkSharp application for language, canvas
   defaults, brush size, zoom, grid visibility, palette book with a live palette
-  preview, custom palettes, checkerboard colours, output folder and default
-  window size. The running editor reloads the file automatically.
+  preview, custom palettes, checkerboard colours, output folder, default
+  window size and every keyboard shortcut, split into General / Palettes /
+  Shortcuts tabs. The running editor reloads the file automatically.
 - **Default project folder** — Save and Export dialogs open in
   `~/Documents/pxelem` (created automatically; override with
   `PXELEMENTA_OUTPUT_DIR`).
@@ -45,7 +50,19 @@ the same `settings.json` the editor watches, so settings apply live.
 
 ![Editor with tabs](docs/screenshots/editor-tabs.png)
 
-![Settings window](docs/screenshots/settings.png)
+![Right-click context menu](docs/screenshots/context-menu.png)
+
+![Selection and fill](docs/screenshots/selection.png)
+
+![Noise dialog](docs/screenshots/noise-dialog.png)
+
+![Smooth nearest-colour noise](docs/screenshots/noise-result.png)
+
+![Tabbed settings window](docs/screenshots/settings-general.png)
+
+![Settings palettes tab](docs/screenshots/settings-palettes.png)
+
+![Settings shortcuts tab](docs/screenshots/settings-shortcuts.png)
 
 ## Requirements
 
@@ -101,7 +118,7 @@ directly.
 | --- | --- |
 | `B` / `E` / `G` / `I` | pencil / eraser / fill (paint bucket) / picker |
 | `S` | rectangular selection |
-| `Ctrl+A` / `Ctrl+Shift+A` | select all / clear selection |
+| `Ctrl+A` / `Esc` | select all / cancel selection |
 | `Ctrl+BackSpace` | fill the current selection with the primary colour |
 | `Ctrl+Shift+N` | generate noise |
 | `1` – `8` | brush size |
@@ -117,11 +134,14 @@ directly.
 | `Ctrl+W` | close tab |
 | `Ctrl+Q` | quit (asks about unsaved tabs) |
 
-Mouse: left button paints with the primary colour, right button erases to
-transparency (and with the fill tool clears the connected area), `Ctrl` +
-wheel zooms. Right-clicking a palette swatch picks the secondary colour. Drag
-with the Select tool to mark a rectangle; the dashed gold outline stays until
-you clear it.
+All of these accelerators are editable in **Settings → Shortcuts**; the editor
+reloads the new bindings as soon as the settings window saves.
+
+Mouse: the left button paints with the primary colour; the right button opens
+the canvas context menu. `Ctrl` + mouse wheel zooms. Right-clicking a palette
+swatch picks the secondary colour. Drag with the Select tool to mark a
+rectangle; the dashed gold outline stays until you cancel the selection with
+`Esc`, fill it, or start a new one.
 
 ## Project format
 
@@ -153,13 +173,15 @@ the editor always edits the active configuration.
   "window_width": 1180,
   "window_height": 760,
   "language": "en",
-  "custom_palettes": "Mine=#FF0000,#00FF00,#0000FF"
+  "custom_palettes": "Mine=#FF0000,#00FF00,#0000FF",
+  "hotkeys": "new=Ctrl+N;open=Ctrl+O;save=Ctrl+S;save-as=Ctrl+Shift+S;export=Ctrl+E;undo=Ctrl+Z;redo=Ctrl+Shift+Z;zoom-in=Ctrl+plus;zoom-out=Ctrl+minus;select-all=Ctrl+A;select-none=Ctrl+Shift+A;fill-selection=Ctrl+BackSpace;noise=Ctrl+Shift+N;settings=Ctrl+comma;close-tab=Ctrl+W;quit=Ctrl+Q"
 }
 ```
 
 `default_grid` is one of 16/32/64, `default_brush` 1–8, `zoom` 1–32 (multiplier,
 e.g. 8 = 800 %), `language` one of `en es zh hi ar pt ru ja fr de`.
-`custom_palettes` uses the compact `Name=#RRGGBB,#RRGGBB;Name2=...` encoding.
+`custom_palettes` uses the compact `Name=#RRGGBB,#RRGGBB;Name2=...` encoding;
+the `hotkeys` string stores `action=Accelerator` pairs separated by `;`.
 Palette, language, checkerboard, zoom and grid are applied to a running editor
 within a second of saving. The editor also writes the last window size to this
 file on exit.
@@ -181,19 +203,25 @@ Open them with `./build/pxelementa --open samples/sunset-32x32.tga`.
 ## Development
 
 ```sh
-scripts/test.sh      # core library tests (image, palette, TGA, PNG, config)
+scripts/test.sh      # core library tests (image, palette, TGA, PNG, config, hotkeys, noise)
 scripts/gui_smoke.sh # headless end-to-end UI test (Xvfb + xdotool + ffmpeg)
+scripts/perf.sh      # C core benchmark: random pixels/writes, TGA round-trips, PNG, noise
+scripts/gui_perf.sh  # GUI stress: many tabs, random strokes/undos, RSS and screenshot
 ```
 
 `scripts/gui_smoke.sh` opens a canvas, paints a stroke, saves a TGA, exports a
 PNG into a scratch output folder and writes screenshots into
-`docs/screenshots/`.
+`docs/screenshots/`. See [docs/performance.md](docs/performance.md) for the
+measured numbers and how the stress scripts work. A 20-tab stress run looks
+like this:
+
+![Many tabs](docs/screenshots/performance-many-tabs.png)
 
 Layout:
 
 ```text
 include/   C headers (pf_image, pf_palette, pf_tga, pf_png, pf_config,
-           pf_i18n, pf_document, pf_canvas, pf_ui, pf_app)
+           pf_i18n, pf_noise, pf_hotkeys, pf_document, pf_canvas, pf_ui, pf_app)
 src/       C implementation and the GTK editor entry point
 settings/  C#/GtkSharp settings window, JSON mirror, palettes and translations
 tests/     dependency-free C test binary

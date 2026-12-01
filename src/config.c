@@ -1,6 +1,7 @@
 #include "pf_config.h"
 
 #include "pf_image.h"
+#include "pf_hotkeys.h"
 #include "pf_i18n.h"
 #include "pf_palette.h"
 
@@ -100,6 +101,7 @@ void pf_config_defaults(PFConfig *cfg) {
     cfg->window_width = 1180;
     cfg->window_height = 760;
     snprintf(cfg->language, sizeof(cfg->language), "en");
+    pf_hotkeys_defaults(cfg->hotkeys, sizeof(cfg->hotkeys));
 }
 
 void pf_config_clamp(PFConfig *cfg) {
@@ -151,6 +153,9 @@ void pf_config_clamp(PFConfig *cfg) {
     if (strlen(cfg->custom_palettes) >= sizeof(cfg->custom_palettes)) {
         cfg->custom_palettes[0] = '\0';
     }
+    if (strlen(cfg->hotkeys) >= sizeof(cfg->hotkeys)) {
+        pf_hotkeys_defaults(cfg->hotkeys, sizeof(cfg->hotkeys));
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -190,6 +195,23 @@ static int parse_string(const char **p, char *out, size_t cap) {
             case '\\':
             case '/':
                 break;
+            case 'u': {
+                unsigned value = 0;
+                for (int i = 0; i < 4; i++) {
+                    (*p)++;
+                    char hex = **p;
+                    value <<= 4;
+                    if (hex >= '0' && hex <= '9') {
+                        value |= (unsigned)(hex - '0');
+                    } else if (hex >= 'a' && hex <= 'f') {
+                        value |= (unsigned)(hex - 'a' + 10);
+                    } else if (hex >= 'A' && hex <= 'F') {
+                        value |= (unsigned)(hex - 'A' + 10);
+                    }
+                }
+                c = value < 128 ? (char)value : '?';
+                break;
+            }
             default:
                 break;
             }
@@ -249,6 +271,8 @@ static void apply_string(PFConfig *cfg, const char *key, const char *value) {
         }
     } else if (strcmp(key, "language") == 0) {
         copy_checked(cfg->language, sizeof(cfg->language), value);
+    } else if (strcmp(key, "hotkeys") == 0) {
+        copy_checked(cfg->hotkeys, sizeof(cfg->hotkeys), value);
     } else if (strcmp(key, "custom_palettes") == 0) {
         copy_checked(cfg->custom_palettes, sizeof(cfg->custom_palettes), value);
     }
@@ -404,13 +428,14 @@ bool pf_config_save(const PFConfig *cfg) {
                      "  \"window_width\": %d,\n"
                      "  \"window_height\": %d,\n"
                      "  \"language\": \"%s\",\n"
-                     "  \"custom_palettes\": \"%s\"\n"
+                     "  \"custom_palettes\": \"%s\",\n"
+                     "  \"hotkeys\": \"%s\"\n"
                      "}\n",
                      cfg->default_grid, cfg->default_brush, cfg->zoom,
                      cfg->show_grid ? "true" : "false", cfg->palette_book,
                      cfg->checker_light, cfg->checker_dark, cfg->window_width,
                      cfg->window_height, cfg->language,
-                     cfg->custom_palettes) > 0;
+                     cfg->custom_palettes, cfg->hotkeys) > 0;
     if (fclose(f) != 0) {
         ok = 0;
     }

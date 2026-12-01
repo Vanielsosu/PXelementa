@@ -10,6 +10,7 @@
 #include "pf_canvas.h"
 #include "pf_config.h"
 #include "pf_document.h"
+#include "pf_hotkeys.h"
 #include "pf_i18n.h"
 #include "pf_palette.h"
 #include "pf_ui.h"
@@ -66,6 +67,7 @@ static gboolean on_config_poll(gpointer data);
 static gboolean on_delete_event(GtkWidget *widget, GdkEvent *event, gpointer data);
 static void on_window_destroy(GtkWidget *widget, gpointer data);
 static gboolean on_key_press(GtkWidget *widget, GdkEventKey *event, gpointer data);
+static void install_accelerators(PFApp *app);
 static void on_settings_child_exit(GPid pid, gint status, gpointer data);
 
 static const GActionEntry app_entries[] = {
@@ -179,51 +181,33 @@ PFApp *pf_app_create(void)
     return app;
 }
 
-static void install_accelerators(GtkApplication *gtk_app)
+static void install_accelerators(PFApp *app)
 {
-    const char *new_accels[] = {"<Primary>n", NULL};
-    const char *open_accels[] = {"<Primary>o", NULL};
-    const char *save_accels[] = {"<Primary>s", NULL};
-    const char *save_as_accels[] = {"<Primary><Shift>s", NULL};
-    const char *export_accels[] = {"<Primary>e", NULL};
-    const char *undo_accels[] = {"<Primary>z", NULL};
-    const char *redo_accels[] = {"<Primary><Shift>z", "<Primary>y", NULL};
-    const char *zoom_in_accels[] = {"<Primary>plus", "<Primary>equal", NULL};
-    const char *zoom_out_accels[] = {"<Primary>minus", NULL};
-    const char *settings_accels[] = {"<Primary>comma", NULL};
-    const char *close_accels[] = {"<Primary>w", NULL};
-    const char *select_all_accels[] = {"<Primary>a", NULL};
-    const char *select_none_accels[] = {"<Primary><Shift>a", NULL};
-    const char *fill_selection_accels[] = {"<Primary>BackSpace", NULL};
-    const char *noise_accels[] = {"<Primary><Shift>n", NULL};
-    const char *quit_accels[] = {"<Primary>q", NULL};
-
-    gtk_application_set_accels_for_action(gtk_app, "app.new", new_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.open", open_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.save", save_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.save-as", save_as_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.export", export_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.undo", undo_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.redo", redo_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.zoom-in", zoom_in_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.zoom-out", zoom_out_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.settings", settings_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.close-tab", close_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.select-all", select_all_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.select-none", select_none_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.fill-selection",
-                                          fill_selection_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.noise", noise_accels);
-    gtk_application_set_accels_for_action(gtk_app, "app.quit", quit_accels);
+    GtkApplication *gtk_app = app->application;
+    if (!gtk_app)
+        return;
+    for (int i = 0; i < PF_HOTKEY_COUNT; i++) {
+        char action[64];
+        snprintf(action, sizeof(action), "app.%s", pf_hotkeys[i].action);
+        const char *human = pf_hotkey_lookup(app->config.hotkeys,
+                                             pf_hotkeys[i].action);
+        char accelerator[96];
+        const char *accels[2] = {NULL, NULL};
+        if (human && *human && pf_hotkey_to_gtk(human, accelerator,
+                                                sizeof(accelerator))) {
+            accels[0] = accelerator;
+        }
+        gtk_application_set_accels_for_action(gtk_app, action, accels);
+    }
 }
 
 void pf_app_startup_ui(PFApp *app, GtkApplication *gtk_app)
 {
     app->application = gtk_app;
     pf_ui_build(app);
-    install_accelerators(gtk_app);
     g_action_map_add_action_entries(G_ACTION_MAP(gtk_app), app_entries,
                                     G_N_ELEMENTS(app_entries), app);
+    install_accelerators(app);
 
     g_signal_connect(app->window, "delete-event", G_CALLBACK(on_delete_event), app);
     g_signal_connect(app->window, "key-press-event", G_CALLBACK(on_key_press), app);
@@ -256,6 +240,7 @@ void pf_app_apply_config(PFApp *app)
         return;
     pf_config_clamp(&app->config);
     pf_i18n_set_language(app->config.language);
+    install_accelerators(app);
     app->brush_size = app->config.default_brush;
     app->zoom = app->config.zoom;
     app->show_grid = app->config.show_grid;
@@ -710,6 +695,14 @@ static gboolean on_key_press(GtkWidget *widget, GdkEventKey *event, gpointer dat
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(app->window));
     if (focus && (GTK_IS_ENTRY(focus) || GTK_IS_SPIN_BUTTON(focus)))
         return FALSE;
+
+    if (event->keyval == GDK_KEY_Escape) {
+        if (app->active && app->active->sel_active) {
+            pf_app_clear_selection(app);
+            return TRUE;
+        }
+        return FALSE;
+    }
 
     switch (event->keyval) {
     case GDK_KEY_b:

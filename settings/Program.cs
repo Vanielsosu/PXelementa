@@ -22,7 +22,16 @@ public static class Program
         "button:hover { background-color: #33333f; }\n" +
         "combobox button { background-color: #26262f; border: 1px solid #33333f;" +
         " color: #e8e8ef; }\n" +
-        "checkbutton { color: #d8d8e2; }\n";
+        "checkbutton { color: #d8d8e2; }\n" +
+        "notebook { background-color: #17171c; }\n" +
+        "notebook > header { background-color: #1b1b21; border: none; }\n" +
+        "notebook > header > tabs > tab { background-color: #1b1b21;" +
+        " color: #b9b9c9; padding: 7px 20px; border-radius: 0; border: none;" +
+        " box-shadow: none; }\n" +
+        "notebook > header > tabs > tab:hover { background-color: #26262f; color: #f0f0f6; }\n" +
+        "notebook > header > tabs > tab:checked { background-color: #17171c;" +
+        " color: #f2d28a; box-shadow: inset 0 -2px #c69a3d; }\n" +
+        "notebook > stack { background-color: #17171c; }\n";
 
     private static void ApplyTheme()
     {

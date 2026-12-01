@@ -30,6 +30,7 @@ void pf_ui_remove_welcome(PFApp *app);
 
 void pf_ui_new_dialog(PFApp *app);
 void pf_ui_noise_dialog(PFApp *app);
+void pf_ui_show_canvas_menu(PFApp *app, GdkEventButton *event);
 void pf_ui_open_dialog(PFApp *app);
 bool pf_ui_save_dialog(PFApp *app, PFDocument *doc);     /* Save or Save As */
 bool pf_ui_save_as_dialog(PFApp *app, PFDocument *doc);  /* Always ask for a path */

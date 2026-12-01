@@ -10,6 +10,7 @@
 #include "pf_config.h"
 #include "pf_document.h"
 #include "pf_i18n.h"
+#include "pf_noise.h"
 #include "pf_palette.h"
 
 #include <glib/gstdio.h>
@@ -235,15 +236,26 @@ static GtkWidget *build_sidebar_header(PFApp *app)
         "Fill (G): flood fill an area",
         "Colour picker (I): pick a colour from the canvas",
         "Select (S): drag a rectangular selection; Ctrl+A selects all"};
+    const char *tool_icons[] = {"pencil", "eraser", "fill", "picker", "select"};
     for (int i = 0; i < PF_TOOL_COUNT; i++) {
-        GtkWidget *button = gtk_toggle_button_new_with_label(pf_tr(tool_names[i]));
+        GtkWidget *button = gtk_toggle_button_new();
+        GtkWidget *inner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_widget_set_halign(inner, GTK_ALIGN_CENTER);
+        gtk_box_pack_start(GTK_BOX(inner), pf_icon_image(tool_icons[i]),
+                           FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(inner), gtk_label_new(pf_tr(tool_names[i])),
+                           FALSE, FALSE, 0);
+        gtk_container_add(GTK_CONTAINER(button), inner);
         gtk_widget_set_tooltip_text(button, pf_tr(tool_tips[i]));
         add_class(button, "pf-tool");
         gtk_widget_set_hexpand(button, TRUE);
         g_object_set_data(G_OBJECT(button), "pf-tool", GINT_TO_POINTER(i));
         g_signal_connect(button, "toggled", G_CALLBACK(on_tool_toggled), app);
         app->tool_buttons[i] = button;
-        gtk_grid_attach(GTK_GRID(tool_grid), button, i % 2, i / 2, 1, 1);
+        if (i == PF_TOOL_SELECT)
+            gtk_grid_attach(GTK_GRID(tool_grid), button, 0, i / 2, 2, 1);
+        else
+            gtk_grid_attach(GTK_GRID(tool_grid), button, i % 2, i / 2, 1, 1);
     }
     gtk_box_pack_start(GTK_BOX(box), tool_grid, FALSE, FALSE, 0);
 
@@ -643,7 +655,7 @@ static void apply_menu(PFApp *app)
     GMenu *menu = g_menu_new();
     GMenu *edit = g_menu_new();
     g_menu_append(edit, pf_tr("Select all (Ctrl+A)"), "app.select-all");
-    g_menu_append(edit, pf_tr("Clear selection (Ctrl+Shift+A)"), "app.select-none");
+    g_menu_append(edit, pf_tr("Cancel selection (Esc)"), "app.select-none");
     g_menu_append(edit, pf_tr("Fill selection (Ctrl+BackSpace)"), "app.fill-selection");
     g_menu_append(edit, pf_tr("Generate noise..."), "app.noise");
     g_menu_append_section(menu, NULL, G_MENU_MODEL(edit));
@@ -1044,7 +1056,7 @@ void pf_ui_retranslate(PFApp *app)
         "Select (S): drag a rectangular selection; Ctrl+A selects all"};
     for (int i = 0; i < PF_TOOL_COUNT && i < 5; i++) {
         if (app->tool_buttons[i]) {
-            gtk_button_set_label(GTK_BUTTON(app->tool_buttons[i]), pf_tr(tool_names[i]));
+            set_toolbar_label(app->tool_buttons[i], pf_tr(tool_names[i]));
             gtk_widget_set_tooltip_text(app->tool_buttons[i], pf_tr(tool_tips[i]));
         }
     }
@@ -1062,7 +1074,7 @@ void pf_ui_retranslate(PFApp *app)
         gtk_label_set_text(GTK_LABEL(app->shortcut_label),
                            pf_tr("B pencil  E eraser  G fill  I picker  S select\n"
                                  "1..8 brush  # grid  Ctrl+wheel zoom\n"
-                                 "Ctrl+A select all  Ctrl+Shift+A clear\n"
+                                 "Ctrl+A select all  Esc cancel selection\n"
                                  "Ctrl+BackSpace fill  Ctrl+Shift+N noise\n"
                                  "Ctrl+N new  Ctrl+S save  Ctrl+Z undo"));
     if (app->brush_spin)
@@ -1178,6 +1190,30 @@ void pf_ui_new_dialog(PFApp *app)
     }
 }
 
+typedef struct {
+    GtkWidget *nearest_row;
+    GtkWidget *nearest_spin;
+    GtkWidget *cell_row;
+    GtkWidget *cell_spin;
+} NoiseDialogWidgets;
+
+static void on_noise_mode_changed(GtkComboBox *combo, gpointer data)
+{
+    NoiseDialogWidgets *widgets = data;
+    int mode = gtk_combo_box_get_active(combo);
+    gtk_widget_set_sensitive(widgets->nearest_row, mode == PF_NOISE_NEAREST);
+    gtk_widget_set_sensitive(widgets->nearest_spin, mode == PF_NOISE_NEAREST);
+    (void)widgets->cell_row;
+    (void)widgets->cell_spin;
+}
+
+static void on_noise_smooth_toggled(GtkToggleButton *toggle, gpointer data)
+{
+    NoiseDialogWidgets *widgets = data;
+    gtk_widget_set_sensitive(widgets->cell_row, gtk_toggle_button_get_active(toggle));
+    gtk_widget_set_sensitive(widgets->cell_spin, gtk_toggle_button_get_active(toggle));
+}
+
 void pf_ui_noise_dialog(PFApp *app)
 {
     PFDocument *doc = app ? app->active : NULL;
@@ -1198,7 +1234,7 @@ void pf_ui_noise_dialog(PFApp *app)
     gtk_widget_set_margin_bottom(box, 14);
 
     gtk_box_pack_start(GTK_BOX(box),
-                       gtk_label_new(pf_tr("Scatter palette colours over a region.")),
+                       gtk_label_new(pf_tr("Generate noise across the canvas.")),
                        FALSE, FALSE, 0);
 
     GtkWidget *amount_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -1209,6 +1245,49 @@ void pf_ui_noise_dialog(PFApp *app)
     gtk_widget_set_hexpand(amount, TRUE);
     gtk_box_pack_start(GTK_BOX(amount_row), amount, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(box), amount_row, FALSE, FALSE, 0);
+
+    GtkWidget *colour_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_box_pack_start(GTK_BOX(colour_row),
+                       gtk_label_new(pf_tr("Colour source")), FALSE, FALSE, 0);
+    GtkWidget *mode_combo = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo),
+                                   pf_tr("Palette colours"));
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo),
+                                   pf_tr("Nearest to primary"));
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(mode_combo),
+                                   pf_tr("Primary + secondary"));
+    gtk_combo_box_set_active(GTK_COMBO_BOX(mode_combo), PF_NOISE_NEAREST);
+    gtk_widget_set_hexpand(mode_combo, TRUE);
+    gtk_box_pack_start(GTK_BOX(colour_row), mode_combo, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), colour_row, FALSE, FALSE, 0);
+
+    GtkWidget *nearest_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_box_pack_start(GTK_BOX(nearest_row),
+                       gtk_label_new(pf_tr("Nearest colours")), FALSE, FALSE, 0);
+    GtkWidget *nearest = gtk_spin_button_new_with_range(1, 30, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(nearest), 5);
+    gtk_widget_set_hexpand(nearest, TRUE);
+    gtk_box_pack_start(GTK_BOX(nearest_row), nearest, TRUE, TRUE, 0);
+    GtkWidget *nearest_hint = gtk_label_new(
+        pf_tr("If no count is set the closest colour is used."));
+    gtk_widget_set_halign(nearest_hint, GTK_ALIGN_START);
+    gtk_widget_set_opacity(nearest_hint, 0.65);
+    gtk_box_pack_start(GTK_BOX(box), nearest_row, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), nearest_hint, FALSE, FALSE, 0);
+
+    GtkWidget *smooth_check = gtk_check_button_new_with_label(
+        pf_tr("Smooth coherent blobs"));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(smooth_check), TRUE);
+    gtk_box_pack_start(GTK_BOX(box), smooth_check, FALSE, FALSE, 0);
+
+    GtkWidget *cell_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_box_pack_start(GTK_BOX(cell_row),
+                       gtk_label_new(pf_tr("Smoothness (cell size)")), FALSE, FALSE, 0);
+    GtkWidget *cell = gtk_spin_button_new_with_range(1, 16, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cell), 4);
+    gtk_widget_set_hexpand(cell, TRUE);
+    gtk_box_pack_start(GTK_BOX(cell_row), cell, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), cell_row, FALSE, FALSE, 0);
 
     GtkWidget *whole = gtk_radio_button_new_with_label(
         NULL, pf_tr("Whole canvas"));
@@ -1222,6 +1301,16 @@ void pf_ui_noise_dialog(PFApp *app)
     gtk_box_pack_start(GTK_BOX(box), whole, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), selection, FALSE, FALSE, 0);
 
+    NoiseDialogWidgets widgets = {
+        nearest_row, nearest, cell_row, cell,
+    };
+    g_signal_connect(mode_combo, "changed", G_CALLBACK(on_noise_mode_changed),
+                     &widgets);
+    g_signal_connect(smooth_check, "toggled", G_CALLBACK(on_noise_smooth_toggled),
+                     &widgets);
+    on_noise_mode_changed(GTK_COMBO_BOX(mode_combo), &widgets);
+    on_noise_smooth_toggled(GTK_TOGGLE_BUTTON(smooth_check), &widgets);
+
     gtk_box_pack_start(GTK_BOX(area), box, TRUE, TRUE, 0);
     gtk_widget_show_all(dialog);
     GtkWidget *generate = gtk_dialog_get_widget_for_response(
@@ -1233,6 +1322,10 @@ void pf_ui_noise_dialog(PFApp *app)
         int density = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(amount));
         bool use_selection = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(selection)) &&
                              doc->sel_active;
+        bool smooth = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(smooth_check));
+        int cell_size = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(cell));
+        int mode = gtk_combo_box_get_active(GTK_COMBO_BOX(mode_combo));
+        int nearest_count = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(nearest));
         int x0 = 0;
         int y0 = 0;
         int x1 = doc->image->w - 1;
@@ -1243,30 +1336,43 @@ void pf_ui_noise_dialog(PFApp *app)
             y0 = doc->sel_y0 < doc->sel_y1 ? doc->sel_y0 : doc->sel_y1;
             y1 = doc->sel_y0 > doc->sel_y1 ? doc->sel_y0 : doc->sel_y1;
         }
+        PFColor colors[PF_PALETTE_MAX];
+        int count = 0;
         const PFPaletteBook *book = pf_palette_book_find(app->config.palette_book);
         if (!book)
             book = pf_palette_book_at(0);
-        if (book && book->count > 0) {
-            pf_document_push_undo(doc);
-            int painted = 0;
-            for (int y = y0; y <= y1; y++) {
-                for (int x = x0; x <= x1; x++) {
-                    if ((int)g_random_int_range(0, 100) >= density)
-                        continue;
-                    PFColor color = book->colors[g_random_int_range(0, book->count)];
-                    color.a = 255;
-                    pf_image_set(doc->image, x, y, color);
-                    painted++;
-                }
+        if (mode == PF_NOISE_PALETTE && book) {
+            for (int i = 0; i < book->count && count < PF_PALETTE_MAX; i++) {
+                colors[count] = book->colors[i];
+                colors[count].a = 255;
+                count++;
             }
-            pf_document_mark_dirty(doc);
-            if (doc->canvas)
-                pf_canvas_refresh(PF_CANVAS(doc->canvas));
-            pf_ui_update_actions(app);
-            char *message = g_strdup_printf(pf_tr("Noise: %d px scattered"), painted);
-            pf_ui_update_status(app, message);
-            g_free(message);
+        } else if (mode == PF_NOISE_NEAREST && book) {
+            count = pf_noise_nearest_colors(book, app->primary, nearest_count,
+                                            colors, PF_PALETTE_MAX);
         }
+        if (count == 0 || mode == PF_NOISE_EXPLICIT) {
+            count = 0;
+            colors[count] = app->primary;
+            colors[count].a = 255;
+            count++;
+            if (app->secondary.a > 0 && !pf_color_eq(app->secondary, app->primary)) {
+                colors[count] = app->secondary;
+                colors[count].a = 255;
+                count++;
+            }
+        }
+        pf_document_push_undo(doc);
+        int painted = pf_noise_generate(doc->image, x0, y0, x1, y1, colors, count,
+                                        density, smooth, cell_size,
+                                        (uint32_t)g_random_int());
+        pf_document_mark_dirty(doc);
+        if (doc->canvas)
+            pf_canvas_refresh(PF_CANVAS(doc->canvas));
+        pf_ui_update_actions(app);
+        char *message = g_strdup_printf(pf_tr("Noise: %d px scattered"), painted);
+        pf_ui_update_status(app, message);
+        g_free(message);
     }
     gtk_widget_destroy(dialog);
 }
@@ -1439,4 +1545,50 @@ bool pf_ui_prompt_discard(PFApp *app, PFDocument *doc)
     if (response == GTK_RESPONSE_YES)
         return pf_ui_save_dialog(app, doc);
     return response == GTK_RESPONSE_NO;
+}
+
+void pf_ui_show_canvas_menu(PFApp *app, GdkEventButton *event)
+{
+    if (!app || !app->window)
+        return;
+    PFDocument *doc = app->active;
+    GtkWidget *menu = gtk_menu_new();
+
+    struct MenuSpec {
+        const char *label;
+        const char *action;
+        bool sensitive;
+        bool separator;
+    } specs[] = {
+        {"Undo", "app.undo", doc && doc->undo_count > 0, false},
+        {"Redo", "app.redo", doc && doc->redo_count > 0, false},
+        {NULL, NULL, false, true},
+        {"Select all", "app.select-all", doc != NULL, false},
+        {"Cancel selection", "app.select-none", doc && doc->sel_active, false},
+        {"Fill selection", "app.fill-selection", doc && doc->sel_active, false},
+        {"Generate noise...", "app.noise", doc != NULL, false},
+        {NULL, NULL, false, true},
+        {"Zoom in", "app.zoom-in", app->zoom < 32, false},
+        {"Zoom out", "app.zoom-out", app->zoom > 1, false},
+        {NULL, NULL, false, true},
+        {"Save", "app.save", doc != NULL, false},
+        {"Export PNG", "app.export", doc != NULL, false},
+    };
+
+    for (size_t i = 0; i < G_N_ELEMENTS(specs); i++) {
+        if (specs[i].separator) {
+            gtk_menu_shell_append(GTK_MENU_SHELL(menu),
+                                  gtk_separator_menu_item_new());
+            continue;
+        }
+        GtkWidget *item = gtk_menu_item_new_with_label(pf_tr(specs[i].label));
+        gtk_actionable_set_action_name(GTK_ACTIONABLE(item), specs[i].action);
+        gtk_widget_set_sensitive(item, specs[i].sensitive);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    }
+
+    g_signal_connect_swapped(menu, "deactivate", G_CALLBACK(gtk_widget_destroy),
+                             menu);
+    gtk_widget_show_all(menu);
+    gtk_menu_popup_at_pointer(GTK_MENU(menu), (const GdkEvent *)event);
 }

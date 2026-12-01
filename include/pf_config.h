@@ -22,6 +22,7 @@ typedef struct {
     int window_height;
     char language[8];           /* en, es, zh, hi, ar, pt, ru, ja, fr, de */
     char custom_palettes[2048]; /* Name=#RRGGBB,#RRGGBB;Name2=... */
+    char hotkeys[1024];         /* new=Ctrl+N;open=Ctrl+O;... */
 } PFConfig;
 
 void pf_config_defaults(PFConfig *cfg);

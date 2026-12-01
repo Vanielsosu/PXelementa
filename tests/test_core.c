@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 
 #include "pf_config.h"
+#include "pf_hotkeys.h"
 #include "pf_i18n.h"
 #include "pf_image.h"
 #include "pf_palette.h"
@@ -367,6 +368,8 @@ static void test_config(void) {
     CHECK(strcmp(cfg.palette_book, "PICO-8") == 0);
     CHECK(strcmp(cfg.language, "en") == 0);
     CHECK(cfg.custom_palettes[0] == '\0');
+    CHECK(strstr(cfg.hotkeys, "noise=Ctrl+Shift+N") != NULL);
+    CHECK(strstr(cfg.hotkeys, "select-none=Ctrl+Shift+A") != NULL);
     CHECK(pf_language_valid("ja"));
     CHECK(!pf_language_valid("xx"));
     CHECK(strcmp(pf_tr("New"), "New") == 0);
@@ -379,6 +382,8 @@ static void test_config(void) {
     snprintf(cfg.language, sizeof(cfg.language), "ru");
     snprintf(cfg.custom_palettes, sizeof(cfg.custom_palettes),
              "Mine=#FF0000,#00FF00,#0000FF");
+    snprintf(cfg.hotkeys, sizeof(cfg.hotkeys),
+             "new=Ctrl+N;noise=Ctrl+Shift+M;settings=Ctrl+comma");
     snprintf(cfg.checker_light, sizeof(cfg.checker_light), "#123456");
     cfg.window_width = 1000;
     cfg.window_height = 700;
@@ -393,6 +398,10 @@ static void test_config(void) {
     CHECK(strcmp(loaded.palette_book, "DawnBringer 24") == 0);
     CHECK(strcmp(loaded.language, "ru") == 0);
     CHECK(strcmp(loaded.custom_palettes, "Mine=#FF0000,#00FF00,#0000FF") == 0);
+    CHECK(strcmp(loaded.hotkeys, "new=Ctrl+N;noise=Ctrl+Shift+M;settings=Ctrl+comma") == 0);
+    char accel[64] = {0};
+    CHECK(pf_hotkey_to_gtk("Ctrl+Shift+M", accel, sizeof(accel)));
+    CHECK(strcmp(accel, "<Primary><Shift>m") == 0);
     CHECK(pf_palette_book_find("Mine") != NULL);
     CHECK(!pf_palette_book_find("PICO-8") == false);
 
