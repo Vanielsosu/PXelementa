@@ -10,9 +10,9 @@ if ! command -v "$CC" >/dev/null 2>&1; then
     echo "error: C compiler '$CC' not found" >&2
     exit 1
 fi
-if ! pkg-config --exists gtk+-3.0 libpng; then
-    echo "error: development packages for GTK3 and libpng are required" >&2
-    echo "       (Arch: gtk3 libpng; Debian/Ubuntu: libgtk-3-dev libpng-dev)" >&2
+if ! pkg-config --exists gtk+-3.0 libpng libwebp; then
+    echo "error: development packages for GTK3, libpng and libwebp are required" >&2
+    echo "       (Arch: gtk3 libpng libwebp libjpeg-turbo; Debian/Ubuntu: libgtk-3-dev libpng-dev libwebp-dev libjpeg-dev)" >&2
     exit 1
 fi
 
@@ -21,10 +21,10 @@ mkdir -p "$BUILD_DIR"
 echo "==> building the C editor"
 "$CC" -std=c11 -O2 -Wall -Wextra -Wno-deprecated-declarations \
     -I"$ROOT/include" \
-    $(pkg-config --cflags gtk+-3.0 libpng) \
+    $(pkg-config --cflags gtk+-3.0 libpng libwebp) \
     "$ROOT"/src/*.c \
     -o "$BUILD_DIR/pxelementa" \
-    $(pkg-config --libs gtk+-3.0 libpng) -lm
+    $(pkg-config --libs gtk+-3.0 libpng libwebp) -ljpeg -lm
 echo "    $BUILD_DIR/pxelementa"
 
 rm -rf "$BUILD_DIR/icons"

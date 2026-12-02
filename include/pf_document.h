@@ -7,6 +7,7 @@
 #include <gtk/gtk.h>
 #include <stdbool.h>
 
+#include "pf_export.h"
 #include "pf_image.h"
 
 typedef struct PFApp PFApp;
@@ -44,12 +45,17 @@ typedef struct PFDocument {
 
 PFDocument *pf_document_new(PFApp *app, int w, int h);
 PFDocument *pf_document_open(PFApp *app, const char *path);
+/* Import PNG/JPEG/WebP/TGA dropped onto the editor. TGA keeps its project
+ * path; raster images become a new unsaved project. */
+PFDocument *pf_document_import(PFApp *app, const char *path);
 const char *pf_document_last_error(void);
 void pf_document_free(PFDocument *doc);
 
 bool pf_document_save_to(PFDocument *doc, const char *path);
 bool pf_document_save(PFDocument *doc);
 bool pf_document_export_png(PFDocument *doc, const char *path);
+bool pf_document_export_image(PFDocument *doc, const char *path,
+                              const PFExportOptions *options);
 
 void pf_document_push_undo(PFDocument *doc);
 void pf_document_undo(PFDocument *doc);

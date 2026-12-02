@@ -10,13 +10,22 @@ mkdir -p "$BUILD_DIR/test-artifacts"
     -I"$ROOT/include" \
     $(pkg-config --cflags gtk+-3.0 libpng) \
     "$ROOT/src/image.c" "$ROOT/src/palette.c" "$ROOT/src/tga.c" \
-    "$ROOT/src/png.c" "$ROOT/src/config.c" "$ROOT/src/i18n.c" \
+    "$ROOT/src/png.c" "$ROOT/src/pf_export.c" "$ROOT/src/config.c" "$ROOT/src/i18n.c" \
     "$ROOT/src/pf_noise.c" "$ROOT/src/pf_hotkeys.c" \
     "$ROOT/tests/test_core.c" \
     -o "$BUILD_DIR/test_core" \
-    $(pkg-config --libs gtk+-3.0 libpng) -lm
+    $(pkg-config --libs gtk+-3.0 libpng libwebp) -ljpeg -lm
 
 PXELEMENTA_CONFIG="$BUILD_DIR/test-artifacts/settings.json" "$BUILD_DIR/test_core"
+
+"$CC" -std=c11 -O2 -Wall -Wextra -Wno-deprecated-declarations \
+    -I"$ROOT/include" \
+    $(pkg-config --cflags gtk+-3.0 libpng libwebp) \
+    "$ROOT/src/image.c" "$ROOT/src/pf_export.c" \
+    "$ROOT/tests/test_export.c" \
+    -o "$BUILD_DIR/test_export" \
+    $(pkg-config --libs gtk+-3.0 libpng libwebp) -ljpeg -lm
+"$BUILD_DIR/test_export" "$BUILD_DIR/test-artifacts"
 
 "$CC" -std=c11 -O2 -Wall -Wextra \
     -I"$ROOT/include" \

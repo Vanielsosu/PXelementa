@@ -38,8 +38,15 @@ the same `settings.json` the editor watches, so settings apply live.
   Русский, 日本語, Français and Deutsch, switchable in settings.
 - **Clear pixel grid** — checkerboard transparency, per-pixel grid lines,
   zoom 100 %–3200 % with `Ctrl` + mouse wheel.
-- **TGA projects, PNG export** — projects are 32-bit uncompressed TGA files
-  (top-left origin, alpha preserved); `Export PNG` writes 32-bit RGBA PNG.
+- **Drag and drop** — drop a `.tga` project or a `.png` / `.jpg` / `.webp`
+  image anywhere on the editor to open it. Dropped images become new pixel
+  projects (alpha preserved).
+- **Crop** — turn any rectangular selection into a new canvas size with
+  `Ctrl+Shift+X` (also in the right-click and app menus).
+- **TGA projects, PNG/JPEG/WebP export** — projects are 32-bit uncompressed
+  TGA files (top-left origin, alpha preserved). The export dialog offers PNG
+  (compression effort), JPEG (quality, white alpha compositing) and WebP
+  (quality or lossless), with format-aware file filters.
 - **Separate settings window** — a C#/GtkSharp application for language, canvas
   defaults, brush size, zoom, grid visibility, palette book with a live palette
   preview, custom palettes, checkerboard colours, output folder, default
@@ -54,29 +61,26 @@ the same `settings.json` the editor watches, so settings apply live.
 - **Dark, compact UI** — header bar for new/open/save/undo/redo/export/settings,
   sidebar for tools and colours, status bar with canvas size and cursor pixel.
 
-![Editor with tabs](docs/screenshots/editor-tabs.png)
+## Work examples
 
-![Right-click context menu](docs/screenshots/context-menu.png)
+![Pixel art made in PXelementa](docs/examples/gallery.png)
 
-![Rectangular selection and fill](docs/screenshots/selection.png)
+Sample projects live in [`samples/`](samples/): `sunset-32x32.tga`,
+`heart-16x16.tga` and `lighthouse-64x64.tga`.
 
-![Magic wand smart selection](docs/screenshots/wand-selection.png)
+## Screenshots
 
-![Fill selection by colour](docs/screenshots/fill-selection-colour.png)
+![Right-click menu with crop and colour fill](docs/screenshots/context-menu.png)
 
-![Noise dialog](docs/screenshots/noise-dialog.png)
+![Export options for PNG, JPEG and WebP](docs/screenshots/export-options.png)
 
-![Smooth nearest-colour noise](docs/screenshots/noise-result.png)
+![Noise generator with four algorithms](docs/screenshots/noise-dialog.png)
 
 ![Tabbed settings window](docs/screenshots/settings-general.png)
 
-![Settings palettes tab](docs/screenshots/settings-palettes.png)
-
-![Settings shortcuts tab](docs/screenshots/settings-shortcuts.png)
-
 ## Requirements
 
-- Linux with GTK 3 and libpng development headers
+- Linux with GTK 3, libpng, libjpeg and libwebp development headers
 - a C11 compiler (`gcc`)
 - .NET SDK 8 or newer (developed with .NET 10) for the settings window
 - optional for the GUI smoke test: `Xvfb`, `xdotool`, `ffmpeg`
@@ -84,13 +88,13 @@ the same `settings.json` the editor watches, so settings apply live.
 Arch Linux:
 
 ```sh
-sudo pacman -S gtk3 libpng dotnet-sdk
+sudo pacman -S gtk3 libpng libjpeg-turbo libwebp dotnet-sdk
 ```
 
 Debian/Ubuntu:
 
 ```sh
-sudo apt install build-essential libgtk-3-dev libpng-dev dotnet-sdk-8.0
+sudo apt install build-essential libgtk-3-dev libpng-dev libjpeg-dev libwebp-dev dotnet-sdk-8.0
 ```
 
 ## Build
@@ -242,16 +246,14 @@ scripts/gui_perf.sh  # GUI stress: many tabs, random strokes/undos, RSS and scre
 `scripts/gui_smoke.sh` opens a canvas, paints a stroke, saves a TGA, exports a
 PNG into a scratch output folder and writes screenshots into
 `docs/screenshots/`. See [docs/performance.md](docs/performance.md) for the
-measured numbers and how the stress scripts work. A 20-tab stress run looks
-like this:
-
-![Many tabs](docs/screenshots/performance-many-tabs.png)
+measured numbers and how the stress scripts work.
 
 Layout:
 
 ```text
 include/   C headers (pf_image, pf_palette, pf_tga, pf_png, pf_config,
-           pf_i18n, pf_noise, pf_hotkeys, pf_document, pf_canvas, pf_ui, pf_app)
+           pf_i18n, pf_noise, pf_export, pf_hotkeys, pf_document, pf_canvas,
+           pf_ui, pf_app)
 src/       C implementation and the GTK editor entry point
 settings/  C#/GtkSharp settings window, JSON mirror, palettes and translations
 tests/     dependency-free C test binary
@@ -259,8 +261,8 @@ scripts/   test and headless GUI smoke-test scripts
 samples/   sample TGA projects
 icons/     16x16 pixel-art UI icons and 512/256/128 app icons (generated)
 packaging/ AppImage recipe (AppRun, .desktop file, build script)
-docs/      screenshots and icon contact sheets
-tools/     icon generators
+docs/      screenshots, work-example gallery and icon contact sheets
+tools/     icon and example generators
 ```
 
 The editor keeps one `PFDocument` per tab: an RGBA `PFImage`, an optional file

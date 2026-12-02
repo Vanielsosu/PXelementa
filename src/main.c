@@ -24,7 +24,7 @@ static void on_activate(GtkApplication *gtk_app, gpointer data)
     PFApp *app = pf_app_create();
     pf_app_startup_ui(app, gtk_app);
     if (g_open_path && *g_open_path) {
-        pf_app_open_path(app, g_open_path);
+        pf_app_open_any(app, g_open_path);
     } else if (g_new_size == 16 || g_new_size == 32 || g_new_size == 64) {
         pf_app_new_document(app, g_new_size, g_new_size);
     } else if (g_new_size != 0) {

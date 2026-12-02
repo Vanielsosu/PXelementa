@@ -99,6 +99,7 @@ void pf_app_select_all(PFApp *app);
 void pf_app_clear_selection(PFApp *app);
 void pf_app_fill_selection(PFApp *app);
 void pf_app_fill_selection_with_color(PFApp *app, PFColor color);
+void pf_app_crop_selection(PFApp *app);
 void pf_app_smart_select(PFApp *app, int x, int y);
 void pf_app_generate_noise(PFApp *app);
 void pf_app_set_palette_book(PFApp *app, const char *name);
@@ -109,6 +110,8 @@ void pf_app_notify_modified(PFApp *app);
 
 void pf_app_new_document(PFApp *app, int w, int h);
 void pf_app_open_path(PFApp *app, const char *path);
+void pf_app_import_image(PFApp *app, const char *path);
+void pf_app_open_any(PFApp *app, const char *path);
 void pf_app_close_document(PFApp *app, PFDocument *doc);
 bool pf_app_save_active(PFApp *app, bool force_dialog);
 bool pf_app_export_active(PFApp *app);

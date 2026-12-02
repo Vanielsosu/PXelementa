@@ -47,7 +47,6 @@ for i in $(seq 0 11); do
 done
 sleep 0.5
 shot "$WORK/painted.png"
-cp "$WORK/painted.png" "$OUT_DIR/editor-painted.png"
 
 # Regression guard for the old Ctrl+Z crash: undo, draw again, undo, redo,
 # then undo again. The editor must stay alive.
@@ -74,8 +73,10 @@ sleep 0.8
 DISPLAY=":$DISPLAY_NUM" xdotool key Return
 sleep 1
 
-# Ctrl+E exports a PNG next to the project.
+# Ctrl+E opens the export-options dialog; accept the PNG defaults.
 DISPLAY=":$DISPLAY_NUM" xdotool key ctrl+e
+sleep 1
+DISPLAY=":$DISPLAY_NUM" xdotool key Return
 sleep 1
 DISPLAY=":$DISPLAY_NUM" xdotool key ctrl+l
 sleep 0.3
@@ -86,7 +87,6 @@ DISPLAY=":$DISPLAY_NUM" xdotool key Return
 sleep 1
 
 shot "$WORK/final.png"
-cp "$WORK/final.png" "$OUT_DIR/editor-final.png"
 [[ -d "$WORK/output" ]] || { echo "error: output folder was not created" >&2; exit 1; }
 rmdir "$PXELEMENTA_OUTPUT_DIR" 2>/dev/null || true
 [[ -s "$WORK/stroke.tga" ]] || { echo "error: TGA was not written" >&2; exit 1; }

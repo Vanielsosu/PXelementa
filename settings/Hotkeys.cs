@@ -23,6 +23,7 @@ public static class HotkeyCatalog
         new("select-all", "Select all", "Ctrl+A"),
         new("select-none", "Cancel selection", "Ctrl+Shift+A"),
         new("fill-selection", "Fill selection", "Ctrl+BackSpace"),
+        new("crop", "Crop to selection", "Ctrl+Shift+X"),
         new("noise", "Generate noise", "Ctrl+Shift+N"),
         new("settings", "Settings", "Ctrl+comma"),
         new("close-tab", "Close tab", "Ctrl+W"),

@@ -26,6 +26,7 @@ typedef struct PFImage {
 bool pf_image_size_ok(int w, int h);
 PFImage *pf_image_new(int w, int h);
 PFImage *pf_image_clone(const PFImage *src);
+PFImage *pf_image_crop(const PFImage *src, int x, int y, int w, int h);
 void pf_image_free(PFImage *img);
 void pf_image_clear(PFImage *img);
 void pf_image_fill(PFImage *img, PFColor c);

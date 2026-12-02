@@ -13,7 +13,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define PF_HOTKEY_COUNT 16
+#define PF_HOTKEY_COUNT 17
 
 typedef struct {
     const char *action;        /* stable key used in the settings file */

@@ -9,6 +9,7 @@
 #include "pf_canvas.h"
 #include "pf_config.h"
 #include "pf_document.h"
+#include "pf_export.h"
 #include "pf_i18n.h"
 #include "pf_noise.h"
 #include "pf_palette.h"
@@ -329,9 +330,9 @@ static GtkWidget *build_sidebar_header(PFApp *app)
 
     app->section_shortcuts = section_label(pf_tr("SHORTCUTS"));
     gtk_box_pack_start(GTK_BOX(box), app->section_shortcuts, FALSE, FALSE, 0);
-    GtkWidget *hint = gtk_label_new(pf_tr("B pencil  E eraser  G fill  I picker  S select\n"
+    GtkWidget *hint = gtk_label_new(pf_tr("B pencil  E eraser  G fill  I picker  S select  W wand\n"
                                           "1..8 brush  # grid  Ctrl+wheel zoom\n"
-                                          "Ctrl+A select all  Ctrl+Shift+A clear\n"
+                                          "Ctrl+A select all  Esc cancel  Ctrl+Shift+X crop\n"
                                           "Ctrl+BackSpace fill  Ctrl+Shift+N noise\n"
                                           "Ctrl+N new  Ctrl+S save  Ctrl+Z undo"));
     gtk_label_set_xalign(GTK_LABEL(hint), 0.0f);
@@ -625,7 +626,7 @@ static GtkWidget *build_welcome_page(PFApp *app)
     }
     gtk_box_pack_start(GTK_BOX(inner), sizes, FALSE, FALSE, 0);
 
-    GtkWidget *or = gtk_label_new(pf_tr("or open an existing .tga project"));
+    GtkWidget *or = gtk_label_new(pf_tr("or drop a TGA, PNG, JPEG or WebP file here"));
     add_class(or, "pf-welcome-hint");
     app->welcome_or = or;
     gtk_box_pack_start(GTK_BOX(inner), or, FALSE, FALSE, 12);
@@ -659,6 +660,7 @@ static void apply_menu(PFApp *app)
     g_menu_append(edit, pf_tr("Fill selection (Ctrl+BackSpace)"), "app.fill-selection");
     g_menu_append(edit, pf_tr("Fill selection by colour..."),
                   "app.fill-selection-color");
+    g_menu_append(edit, pf_tr("Crop to selection (Ctrl+Shift+X)"), "app.crop");
     g_menu_append(edit, pf_tr("Generate noise..."), "app.noise");
     g_menu_append_section(menu, NULL, G_MENU_MODEL(edit));
     g_object_unref(edit);
@@ -731,8 +733,8 @@ void pf_ui_build(PFApp *app)
     gtk_header_bar_pack_start(GTK_HEADER_BAR(header), undo_button);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(header), redo_button);
 
-    GtkWidget *export_button = toolbar_button("export", pf_tr("Export PNG"),
-                                              pf_tr("Export as PNG (Ctrl+E)"),
+    GtkWidget *export_button = toolbar_button("export", pf_tr("Export..."),
+                                              pf_tr("Export image as PNG, JPEG or WebP (Ctrl+E)"),
                                               "app.export");
     GtkWidget *settings_button = toolbar_button("settings", pf_tr("Settings"),
                                                 pf_tr("Open the settings window (Ctrl+,)"),
@@ -1036,7 +1038,7 @@ void pf_ui_retranslate(PFApp *app)
         {"New", "New canvas (Ctrl+N)"},
         {"Open", "Open a .tga project (Ctrl+O)"},
         {"Save", "Save project (Ctrl+S)"},
-        {"Export PNG", "Export as PNG (Ctrl+E)"},
+        {"Export...", "Export image as PNG, JPEG or WebP (Ctrl+E)"},
         {"Settings", "Open the settings window (Ctrl+,)"},
     };
     GtkWidget *toolbar_widgets[] = {app->label_new, app->label_open, app->label_save,
@@ -1081,9 +1083,9 @@ void pf_ui_retranslate(PFApp *app)
         gtk_label_set_text(GTK_LABEL(app->label_brush), pf_tr("Brush size"));
     if (app->shortcut_label)
         gtk_label_set_text(GTK_LABEL(app->shortcut_label),
-                           pf_tr("B pencil  E eraser  G fill  I picker  S select\n"
+                           pf_tr("B pencil  E eraser  G fill  I picker  S select  W wand\n"
                                  "1..8 brush  # grid  Ctrl+wheel zoom\n"
-                                 "Ctrl+A select all  Esc cancel selection\n"
+                                 "Ctrl+A select all  Esc cancel  Ctrl+Shift+X crop\n"
                                  "Ctrl+BackSpace fill  Ctrl+Shift+N noise\n"
                                  "Ctrl+N new  Ctrl+S save  Ctrl+Z undo"));
     if (app->brush_spin)
@@ -1107,7 +1109,7 @@ void pf_ui_retranslate(PFApp *app)
         gtk_label_set_text(GTK_LABEL(app->welcome_create), pf_tr("Create a new canvas"));
     if (app->welcome_or)
         gtk_label_set_text(GTK_LABEL(app->welcome_or),
-                           pf_tr("or open an existing .tga project"));
+                           pf_tr("or drop a TGA, PNG, JPEG or WebP file here"));
     if (app->welcome_open) {
         set_toolbar_label(app->welcome_open, pf_tr("Open project..."));
         gtk_widget_set_tooltip_text(app->welcome_open, pf_tr("Open a .tga project"));
@@ -1496,11 +1498,17 @@ static GtkWidget *new_file_chooser(PFApp *app, const char *title,
     gtk_file_filter_add_pattern(tga, "*.TGA");
     gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), tga);
 
-    GtkFileFilter *png = gtk_file_filter_new();
-    gtk_file_filter_set_name(png, pf_tr("PNG images (*.png)"));
-    gtk_file_filter_add_pattern(png, "*.png");
-    gtk_file_filter_add_pattern(png, "*.PNG");
-    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), png);
+    GtkFileFilter *images = gtk_file_filter_new();
+    gtk_file_filter_set_name(images, pf_tr("Images (*.png, *.jpg, *.webp)"));
+    gtk_file_filter_add_pattern(images, "*.png");
+    gtk_file_filter_add_pattern(images, "*.PNG");
+    gtk_file_filter_add_pattern(images, "*.jpg");
+    gtk_file_filter_add_pattern(images, "*.JPG");
+    gtk_file_filter_add_pattern(images, "*.jpeg");
+    gtk_file_filter_add_pattern(images, "*.JPEG");
+    gtk_file_filter_add_pattern(images, "*.webp");
+    gtk_file_filter_add_pattern(images, "*.WEBP");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), images);
 
     GtkFileFilter *all = gtk_file_filter_new();
     gtk_file_filter_set_name(all, pf_tr("All files"));
@@ -1543,12 +1551,12 @@ static char *ensure_extension(const char *path, const char *extension)
 
 void pf_ui_open_dialog(PFApp *app)
 {
-    GtkWidget *dialog = new_file_chooser(app, pf_tr("Open TGA project"),
+    GtkWidget *dialog = new_file_chooser(app, pf_tr("Open project or image"),
                                          GTK_FILE_CHOOSER_ACTION_OPEN, pf_tr("Open"));
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
         char *filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
         gtk_widget_destroy(dialog);
-        pf_app_open_path(app, filename);
+        pf_app_open_any(app, filename);
         g_free(filename);
     } else {
         gtk_widget_destroy(dialog);
@@ -1592,38 +1600,151 @@ bool pf_ui_save_dialog(PFApp *app, PFDocument *doc)
     return pf_ui_save_as_dialog(app, doc);
 }
 
+typedef struct {
+    GtkWidget *format;
+    GtkWidget *quality;
+    GtkWidget *quality_label;
+    GtkWidget *lossless;
+} PFExportOptionsUi;
+
+static void on_export_format_changed(GtkComboBox *combo, gpointer data)
+{
+    (void)combo;
+    PFExportOptionsUi *ui = data;
+    int format = gtk_combo_box_get_active(GTK_COMBO_BOX(ui->format));
+    if (format < 0)
+        format = 0;
+    gtk_label_set_text(GTK_LABEL(ui->quality_label),
+                       format == PF_EXPORT_PNG
+                           ? pf_tr("Compression effort (%)")
+                           : pf_tr("Quality (1-100)"));
+    gtk_widget_set_sensitive(ui->lossless, format == PF_EXPORT_WEBP);
+    if (format != PF_EXPORT_WEBP)
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui->lossless), FALSE);
+}
+
+static bool export_options_dialog(PFApp *app, PFExportOptions *options)
+{
+    GtkWidget *dialog = gtk_dialog_new_with_buttons(
+        pf_tr("Export image"), GTK_WINDOW(app->window),
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, pf_tr("Cancel"),
+        GTK_RESPONSE_CANCEL, pf_tr("Continue"), GTK_RESPONSE_ACCEPT, NULL);
+    gtk_window_set_default_size(GTK_WINDOW(dialog), 460, 230);
+
+    GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 10);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+    gtk_widget_set_margin_start(grid, 16);
+    gtk_widget_set_margin_end(grid, 16);
+    gtk_widget_set_margin_top(grid, 12);
+    gtk_widget_set_margin_bottom(grid, 8);
+
+    GtkWidget *format_label = gtk_label_new(pf_tr("Format"));
+    gtk_widget_set_halign(format_label, GTK_ALIGN_START);
+    PFExportOptionsUi ui = {0};
+    ui.format = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui.format),
+                                   "PNG (lossless, compressed)");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui.format),
+                                   "JPEG (lossy)");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui.format),
+                                   "WebP (lossy or lossless)");
+    gtk_grid_attach(GTK_GRID(grid), format_label, 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), ui.format, 1, 0, 1, 1);
+
+    ui.quality_label = gtk_label_new(pf_tr("Quality (1-100)"));
+    gtk_widget_set_halign(ui.quality_label, GTK_ALIGN_START);
+    ui.quality = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 1, 100, 1);
+    gtk_range_set_value(GTK_RANGE(ui.quality), 90);
+    gtk_widget_set_hexpand(ui.quality, TRUE);
+    gtk_grid_attach(GTK_GRID(grid), ui.quality_label, 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), ui.quality, 1, 1, 1, 1);
+
+    ui.lossless = gtk_check_button_new_with_label(pf_tr("WebP lossless"));
+    gtk_grid_attach(GTK_GRID(grid), ui.lossless, 1, 2, 1, 1);
+
+    gtk_box_pack_start(GTK_BOX(content), grid, TRUE, TRUE, 0);
+    g_signal_connect(ui.format, "changed",
+                     G_CALLBACK(on_export_format_changed), &ui);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(ui.format), 0);
+    on_export_format_changed(GTK_COMBO_BOX(ui.format), &ui);
+    gtk_widget_show_all(dialog);
+
+    bool accepted = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT;
+    if (accepted) {
+        int choice = gtk_combo_box_get_active(GTK_COMBO_BOX(ui.format));
+        if (choice < 0 || choice > 2)
+            choice = 0;
+        options->format = (PFExportFormat)choice;
+        options->quality = (int)gtk_range_get_value(GTK_RANGE(ui.quality));
+        options->lossless =
+            gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui.lossless));
+    }
+    gtk_widget_destroy(dialog);
+    return accepted;
+}
+
 bool pf_ui_export_dialog(PFApp *app, PFDocument *doc)
 {
     if (!doc)
         return FALSE;
-    GtkWidget *dialog = new_file_chooser(app, pf_tr("Export PNG"),
-                                         GTK_FILE_CHOOSER_ACTION_SAVE, pf_tr("Export"));
-    char *suggested;
-    if (doc->path) {
-        char *base = g_path_get_basename(doc->path);
-        char *dot = strrchr(base, '.');
-        if (dot)
-            *dot = '\0';
-        suggested = g_strdup_printf("%s.png", base);
-        g_free(base);
+
+    PFExportOptions options = {PF_EXPORT_PNG, 90, false};
+    if (!export_options_dialog(app, &options))
+        return FALSE;
+
+    const char *extension = pf_export_format_extension(options.format);
+    GtkWidget *dialog = gtk_file_chooser_dialog_new(
+        pf_tr("Export image"), GTK_WINDOW(app->window),
+        GTK_FILE_CHOOSER_ACTION_SAVE, pf_tr("Cancel"), GTK_RESPONSE_CANCEL,
+        pf_tr("Export"), GTK_RESPONSE_ACCEPT, NULL);
+    GtkFileChooser *chooser = GTK_FILE_CHOOSER(dialog);
+    gtk_window_set_default_size(GTK_WINDOW(dialog), 900, 620);
+    gtk_file_chooser_set_local_only(chooser, TRUE);
+    gtk_file_chooser_set_do_overwrite_confirmation(chooser, TRUE);
+    gtk_file_chooser_set_current_folder(chooser, pf_output_dir());
+
+    GtkFileFilter *filter = gtk_file_filter_new();
+    char *filter_name = g_strdup_printf("%s %s",
+                                        pf_export_format_label(options.format),
+                                        pf_export_format_filter(options.format));
+    gtk_file_filter_set_name(filter, filter_name);
+    g_free(filter_name);
+    if (options.format == PF_EXPORT_JPEG) {
+        gtk_file_filter_add_pattern(filter, "*.jpg");
+        gtk_file_filter_add_pattern(filter, "*.jpeg");
+        gtk_file_filter_add_pattern(filter, "*.JPG");
+        gtk_file_filter_add_pattern(filter, "*.JPEG");
     } else {
-        suggested = g_strdup_printf("%s.png", doc->title);
+        gtk_file_filter_add_pattern(filter,
+                                    pf_export_format_filter(options.format));
     }
-    gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), suggested);
+    gtk_file_chooser_add_filter(chooser, filter);
+
+    char *base = doc->path ? g_path_get_basename(doc->path)
+                           : g_strdup(doc->title);
+    char *dot = strrchr(base, '.');
+    if (dot && dot != base)
+        *dot = '\0';
+    char *suggested = g_strdup_printf("%s%s", base, extension);
+    gtk_file_chooser_set_current_name(chooser, suggested);
     g_free(suggested);
+    g_free(base);
 
     bool exported = FALSE;
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
-        char *filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        char *path = ensure_extension(filename, ".png");
+        char *filename = gtk_file_chooser_get_filename(chooser);
+        char *path = ensure_extension(filename, extension);
         g_free(filename);
-        if (pf_document_export_png(doc, path)) {
+        if (pf_document_export_image(doc, path, &options)) {
             exported = TRUE;
             char *message = g_strdup_printf(pf_tr("Exported %s"), path);
             pf_ui_update_status(app, message);
             g_free(message);
         } else {
-            pf_ui_error(app, pf_tr("Could not export PNG"), pf_document_last_error());
+            pf_ui_error(app, pf_tr("Could not export image"),
+                        pf_document_last_error());
         }
         g_free(path);
     }
@@ -1700,13 +1821,14 @@ void pf_ui_show_canvas_menu(PFApp *app, GdkEventButton *event)
         {"Fill selection", "fill-selection", doc && doc->sel_active, false},
         {"Fill selection by colour...", "fill-selection-color",
          doc && doc->sel_active, false},
+        {"Crop to selection", "crop", doc && doc->sel_active, false},
         {"Generate noise...", "noise", doc != NULL, false},
         {NULL, NULL, false, true},
         {"Zoom in", "zoom-in", app->zoom < 32, false},
         {"Zoom out", "zoom-out", app->zoom > 1, false},
         {NULL, NULL, false, true},
         {"Save", "save", doc != NULL, false},
-        {"Export PNG", "export", doc != NULL, false},
+        {"Export image...", "export", doc != NULL, false},
     };
 
     for (size_t i = 0; i < G_N_ELEMENTS(specs); i++) {

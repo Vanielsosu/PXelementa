@@ -21,6 +21,7 @@ const PFHotkeyDef pf_hotkeys[PF_HOTKEY_COUNT] = {
     {"select-all", "Select all", "Ctrl+A"},
     {"select-none", "Cancel selection", "Ctrl+Shift+A"},
     {"fill-selection", "Fill selection", "Ctrl+BackSpace"},
+    {"crop", "Crop to selection", "Ctrl+Shift+X"},
     {"noise", "Generate noise", "Ctrl+Shift+N"},
     {"settings", "Settings", "Ctrl+comma"},
     {"close-tab", "Close tab", "Ctrl+W"},

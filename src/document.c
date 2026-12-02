@@ -9,6 +9,7 @@
 
 #include "pf_app.h"
 #include "pf_canvas.h"
+#include "pf_export.h"
 #include "pf_png.h"
 #include "pf_tga.h"
 #include "pf_ui.h"
@@ -141,6 +142,74 @@ PFDocument *pf_document_open(PFApp *app, const char *path)
     return doc;
 }
 
+static char *strip_known_extension(char *title)
+{
+    static const char *exts[] = {".tga", ".png", ".jpg", ".jpeg", ".webp"};
+    if (!title)
+        return title;
+    char *dot = strrchr(title, '.');
+    if (!dot)
+        return title;
+    for (size_t i = 0; i < G_N_ELEMENTS(exts); i++) {
+        if (g_ascii_strcasecmp(dot, exts[i]) == 0) {
+            *dot = '\0';
+            break;
+        }
+    }
+    return title;
+}
+
+PFDocument *pf_document_import(PFApp *app, const char *path)
+{
+    GError *error = NULL;
+    GdkPixbuf *pixbuf = gdk_pixbuf_new_from_file(path, &error);
+    if (!pixbuf) {
+        set_error(error ? error->message : "Could not decode the image.");
+        g_clear_error(&error);
+        return NULL;
+    }
+
+    int width = gdk_pixbuf_get_width(pixbuf);
+    int height = gdk_pixbuf_get_height(pixbuf);
+    if (!pf_image_size_ok(width, height)) {
+        g_object_unref(pixbuf);
+        set_error("Image dimensions must be between 1 and 512 pixels.");
+        return NULL;
+    }
+
+    PFImage *image = pf_image_new(width, height);
+    if (!image) {
+        g_object_unref(pixbuf);
+        set_error("Not enough memory for the imported image.");
+        return NULL;
+    }
+    bool has_alpha = gdk_pixbuf_get_has_alpha(pixbuf) != 0;
+    int channels = gdk_pixbuf_get_n_channels(pixbuf);
+    int rowstride = gdk_pixbuf_get_rowstride(pixbuf);
+    const guchar *pixels = gdk_pixbuf_read_pixels(pixbuf);
+    for (int y = 0; y < height; y++) {
+        const guchar *row = pixels + (size_t)y * (size_t)rowstride;
+        for (int x = 0; x < width; x++) {
+            const guchar *p = row + (size_t)x * (size_t)channels;
+            PFColor color = pf_color_rgba(p[0], p[1], p[2],
+                                          has_alpha && channels >= 4 ? p[3] : 255);
+            pf_image_set(image, x, y, color);
+        }
+    }
+    g_object_unref(pixbuf);
+
+    PFDocument *doc = g_new0(PFDocument, 1);
+    doc->app = app;
+    doc->image = image;
+    doc->path = NULL;
+    doc->title = g_path_get_basename(path);
+    strip_known_extension(doc->title);
+    doc->dirty = TRUE;
+    doc->untitled_id = ++g_untitled_counter;
+    doc_attach_widgets(doc);
+    return doc;
+}
+
 void pf_document_free(PFDocument *doc)
 {
     if (!doc)
@@ -233,6 +302,20 @@ bool pf_document_save(PFDocument *doc)
         return FALSE;
     }
     return pf_document_save_to(doc, doc->path);
+}
+
+bool pf_document_export_image(PFDocument *doc, const char *path,
+                              const PFExportOptions *options)
+{
+    if (!doc || !doc->image || !path) {
+        set_error("Nothing to export.");
+        return FALSE;
+    }
+    if (!pf_export_image(doc->image, path, options)) {
+        set_error(pf_export_last_error());
+        return FALSE;
+    }
+    return TRUE;
 }
 
 bool pf_document_export_png(PFDocument *doc, const char *path)

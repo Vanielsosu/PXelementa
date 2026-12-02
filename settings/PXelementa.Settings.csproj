@@ -7,6 +7,8 @@
     <AssemblyName>pxelementa-settings</AssemblyName>
     <RootNamespace>PXelementa.Settings</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- dotnet SDK source-link cannot read SHA-256 git repositories -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="GtkSharp" Version="3.24.24.34" />

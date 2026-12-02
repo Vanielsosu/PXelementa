@@ -49,6 +49,13 @@ static void action_fill_selection(GSimpleAction *action, GVariant *parameter, gp
     pf_app_fill_selection(data);
 }
 
+static void action_crop(GSimpleAction *action, GVariant *parameter, gpointer data)
+{
+    (void)action;
+    (void)parameter;
+    pf_app_crop_selection(data);
+}
+
 static void action_fill_selection_color(GSimpleAction *action,
                                         GVariant *parameter, gpointer data)
 {
@@ -94,6 +101,7 @@ static const GActionEntry app_entries[] = {
     {"select-none", action_select_none, NULL, NULL, NULL, {0}},
     {"fill-selection", action_fill_selection, NULL, NULL, NULL, {0}},
     {"fill-selection-color", action_fill_selection_color, NULL, NULL, NULL, {0}},
+    {"crop", action_crop, NULL, NULL, NULL, {0}},
     {"noise", action_noise, NULL, NULL, NULL, {0}},
     {"shortcuts", action_shortcuts, NULL, NULL, NULL, {0}},
     {"about", action_about, NULL, NULL, NULL, {0}},
@@ -210,6 +218,31 @@ static void install_accelerators(PFApp *app)
     }
 }
 
+static void on_drag_data_received(GtkWidget *widget, GdkDragContext *context,
+                                  gint x, gint y, GtkSelectionData *data,
+                                  guint info, guint time, gpointer user_data)
+{
+    (void)widget;
+    (void)x;
+    (void)y;
+    (void)info;
+    PFApp *app = user_data;
+    gchar **uris = gtk_selection_data_get_uris(data);
+    bool accepted = FALSE;
+    if (uris) {
+        for (int i = 0; uris[i]; i++) {
+            char *path = g_filename_from_uri(uris[i], NULL, NULL);
+            if (!path)
+                continue;
+            pf_app_open_any(app, path);
+            accepted = TRUE;
+            g_free(path);
+        }
+        g_strfreev(uris);
+    }
+    gtk_drag_finish(context, accepted, FALSE, time);
+}
+
 void pf_app_startup_ui(PFApp *app, GtkApplication *gtk_app)
 {
     app->application = gtk_app;
@@ -217,6 +250,14 @@ void pf_app_startup_ui(PFApp *app, GtkApplication *gtk_app)
     g_action_map_add_action_entries(G_ACTION_MAP(gtk_app), app_entries,
                                     G_N_ELEMENTS(app_entries), app);
     install_accelerators(app);
+
+    static const GtkTargetEntry drop_targets[] = {
+        {"text/uri-list", 0, 0},
+    };
+    gtk_drag_dest_set(app->window, GTK_DEST_DEFAULT_ALL, drop_targets, 1,
+                      GDK_ACTION_COPY);
+    g_signal_connect(app->window, "drag-data-received",
+                     G_CALLBACK(on_drag_data_received), app);
 
     g_signal_connect(app->window, "delete-event", G_CALLBACK(on_delete_event), app);
     g_signal_connect(app->window, "key-press-event", G_CALLBACK(on_key_press), app);
@@ -380,6 +421,46 @@ static bool smart_color_matches(PFColor a, PFColor b) {
     if (a.a == 0 && b.a == 0)
         return true;
     return pf_color_eq(a, b);
+}
+
+void pf_app_crop_selection(PFApp *app)
+{
+    if (!app || !app->active || !app->active->sel_active)
+        return;
+    PFDocument *doc = app->active;
+    int x0 = MIN(doc->sel_x0, doc->sel_x1);
+    int y0 = MIN(doc->sel_y0, doc->sel_y1);
+    int x1 = MAX(doc->sel_x0, doc->sel_x1);
+    int y1 = MAX(doc->sel_y0, doc->sel_y1);
+    int w = x1 - x0 + 1;
+    int h = y1 - y0 + 1;
+    if (w < 1 || h < 1 || !doc->image) {
+        pf_app_clear_selection(app);
+        return;
+    }
+    if (w == doc->image->w && h == doc->image->h) {
+        pf_app_clear_selection(app);
+        pf_ui_update_status(app, pf_tr("Selection covers the whole canvas"));
+        return;
+    }
+    PFImage *crop = pf_image_crop(doc->image, x0, y0, w, h);
+    if (!crop) {
+        pf_ui_error(app, pf_tr("Could not crop the image"),
+                    pf_tr("The selected area could not be copied."));
+        return;
+    }
+    pf_document_push_undo(doc);
+    pf_image_free(doc->image);
+    doc->image = crop;
+    doc->sel_active = FALSE;
+    pf_document_mark_dirty(doc);
+    if (doc->canvas)
+        pf_canvas_update_layout(PF_CANVAS(doc->canvas));
+    pf_canvas_refresh(PF_CANVAS(doc->canvas));
+    char *message = g_strdup_printf(pf_tr("Cropped to %d x %d px"), w, h);
+    pf_ui_update_status(app, message);
+    g_free(message);
+    pf_app_update_actions(app);
 }
 
 void pf_app_smart_select(PFApp *app, int x, int y)
@@ -587,6 +668,34 @@ void pf_app_new_document(PFApp *app, int w, int h)
     char *message = g_strdup_printf(pf_tr("New %d x %d canvas"), w, h);
     pf_ui_update_status(app, message);
     g_free(message);
+}
+
+void pf_app_import_image(PFApp *app, const char *path)
+{
+    if (!app || !path)
+        return;
+    PFDocument *doc = pf_document_import(app, path);
+    if (!doc) {
+        pf_ui_error(app, pf_tr("Could not import image"), pf_document_last_error());
+        return;
+    }
+    pf_ui_attach_document(app, doc);
+    pf_app_set_active(app, doc);
+    char *message = g_strdup_printf(pf_tr("Imported %s"), path);
+    pf_ui_update_status(app, message);
+    g_free(message);
+}
+
+void pf_app_open_any(PFApp *app, const char *path)
+{
+    if (!app || !path)
+        return;
+    const char *dot = strrchr(path, '.');
+    if (dot && g_ascii_strcasecmp(dot, ".tga") == 0) {
+        pf_app_open_path(app, path);
+    } else {
+        pf_app_import_image(app, path);
+    }
 }
 
 void pf_app_open_path(PFApp *app, const char *path)
@@ -960,20 +1069,27 @@ static void action_shortcuts(GSimpleAction *action, GVariant *parameter, gpointe
     (void)parameter;
     pf_ui_info(data, pf_tr("Keyboard shortcuts"),
                pf_tr("B / E / G / I   pencil, eraser, fill, colour picker\n"
+               "S / W           rectangular selection / magic wand\n"
                "1 .. 8          brush size\n"
                "#               toggle grid\n"
                "Ctrl+N          new canvas\n"
-               "Ctrl+O          open a .tga project\n"
+               "Ctrl+O          open a project or image\n"
                "Ctrl+S          save project\n"
                "Ctrl+Shift+S    save project as\n"
-               "Ctrl+E          export PNG\n"
+               "Ctrl+E          export PNG / JPEG / WebP\n"
+               "Ctrl+Shift+X    crop to selection\n"
+               "Ctrl+A          select all\n"
+               "Ctrl+Shift+A    cancel selection\n"
+               "Ctrl+BackSpace  fill selection\n"
+               "Ctrl+Shift+N    generate noise\n"
                "Ctrl+Z          undo\n"
                "Ctrl+Shift+Z    redo\n"
                "Ctrl+plus/minus zoom in / out\n"
                "Ctrl+wheel      zoom over the canvas\n"
                "Ctrl+W          close tab\n"
                "Ctrl+,          settings window\n"
-               "Ctrl+Q          quit"));
+               "Ctrl+Q          quit\n\n"
+               "Hotkeys can be changed in Settings -> Shortcuts."));
 }
 
 static void action_about(GSimpleAction *action, GVariant *parameter, gpointer data)
@@ -984,7 +1100,7 @@ static void action_about(GSimpleAction *action, GVariant *parameter, gpointer da
     const char *authors[] = {"PXelementa contributors", NULL};
     GtkWidget *dialog = gtk_about_dialog_new();
     gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(dialog), "PXelementa");
-    gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(dialog), "1.0.0");
+    gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(dialog), "3.1.0");
     gtk_about_dialog_set_comments(
         GTK_ABOUT_DIALOG(dialog),
         "A small pixel-art editor with grid canvases, limited colour books, "
