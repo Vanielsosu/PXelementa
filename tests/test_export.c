@@ -2,6 +2,7 @@
 #include "pf_image.h"
 
 #include <glib/gstdio.h>
+#include <png.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -95,6 +96,18 @@ int main(int argc, char **argv) {
     check(pf_export_format_from_path("x.webp", &detected) && detected == PF_EXPORT_WEBP,
           "WebP extension detection");
 
+    PFImage *scaled = pf_image_scale(image, 64, 48);
+    check(scaled != NULL && scaled->w == 64 && scaled->h == 48,
+          "scale dimensions");
+    if (scaled) {
+        check(pf_color_eq(pf_image_get(scaled, 0, 0), pf_image_get(image, 0, 0)),
+              "scaled origin pixel");
+        check(pf_color_eq(pf_image_get(scaled, 63, 47),
+                          pf_image_get(image, 31, 31)),
+              "scaled corner pixel");
+        pf_image_free(scaled);
+    }
+
     PFImage *crop = pf_image_crop(image, 8, 8, 16, 12);
     check(crop != NULL && crop->w == 16 && crop->h == 12, "crop dimensions");
     if (crop) {
@@ -104,6 +117,29 @@ int main(int argc, char **argv) {
                           pf_image_get(image, 23, 19)),
               "crop corner pixel");
         pf_image_free(crop);
+    }
+
+    PFImage wide_stack = {5000, 10, NULL};
+    wide_stack.px = calloc(5000 * 10, sizeof(PFColor));
+    PFImage *wide = wide_stack.px ? &wide_stack : NULL;
+    check(wide != NULL, "wide image alloc");
+    if (wide) {
+        char capped[512];
+        snprintf(capped, sizeof(capped), "%s/export-capped.png", dir);
+        options.format = PF_EXPORT_PNG;
+        options.quality = 50;
+        check(pf_export_image(wide, capped, &options), "oversize export succeeds");
+        png_image info;
+        memset(&info, 0, sizeof(info));
+        info.version = PNG_IMAGE_VERSION;
+        if (png_image_begin_read_from_file(&info, capped)) {
+            check(info.width == PF_EXPORT_MAX_DIM,
+                  "export is capped to 4096 pixels wide");
+            png_image_free(&info);
+        } else {
+            check(false, "capped PNG readable");
+        }
+        free(wide_stack.px);
     }
 
     pf_image_free(image);

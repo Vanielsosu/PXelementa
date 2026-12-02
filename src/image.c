@@ -40,6 +40,30 @@ PFImage *pf_image_clone(const PFImage *src) {
     return copy;
 }
 
+PFImage *pf_image_scale(const PFImage *src, int w, int h) {
+    if (!src || w < 1 || h < 1) {
+        return NULL;
+    }
+    PFImage *out = pf_image_new(w, h);
+    if (!out) {
+        return NULL;
+    }
+    for (int y = 0; y < h; y++) {
+        int sy = (int)(((long long)y * src->h) / h);
+        if (sy >= src->h) {
+            sy = src->h - 1;
+        }
+        for (int x = 0; x < w; x++) {
+            int sx = (int)(((long long)x * src->w) / w);
+            if (sx >= src->w) {
+                sx = src->w - 1;
+            }
+            out->px[(size_t)y * w + x] = src->px[(size_t)sy * src->w + sx];
+        }
+    }
+    return out;
+}
+
 PFImage *pf_image_crop(const PFImage *src, int x, int y, int w, int h) {
     if (!src || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > src->w ||
         y + h > src->h) {

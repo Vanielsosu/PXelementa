@@ -40,7 +40,10 @@ public sealed class SettingsWindow : Gtk.Window
     private Label _tabGeneral = null!;
     private Label _tabPalettes = null!;
     private Label _tabShortcuts = null!;
-    private readonly Dictionary<string, Entry> _hotkeyEntries = new();
+    private readonly Dictionary<string, Button> _hotkeyButtons = new();
+    private string? _capturingAction;
+    private string _capturePrevious = "";
+    private Label? _hotkeyStatus;
 
     public SettingsWindow(AppConfig config) : base(Gtk.WindowType.Toplevel)
     {
@@ -268,18 +271,143 @@ public sealed class SettingsWindow : Gtk.Window
         foreach (HotkeyDef def in HotkeyCatalog.All)
         {
             string value = parsed.TryGetValue(def.Action, out string? saved) ? saved : def.DefaultAccel;
-            var entry = new Entry { Text = value, Hexpand = true, MaxLength = 48 };
-            entry.PlaceholderText = def.DefaultAccel;
-            _hotkeyEntries[def.Action] = entry;
-            AddLabeledRow(grid, ref row, def.Label, entry);
+            var button = new Button(value)
+            {
+                Hexpand = true,
+                Halign = Align.Fill,
+            };
+            button.Clicked += (_, _) => BeginHotkeyCapture(def, button);
+            button.KeyPressEvent += OnHotkeyKeyPress;
+            _hotkeyButtons[def.Action] = button;
+            AddLabeledRow(grid, ref row, def.Label, button);
         }
+        _hotkeyStatus = MakeLabel("Click a shortcut, then press the new key combination.", true);
+        AddFullRow(grid, ref row, _hotkeyStatus, register: false);
         AddFullRow(grid, ref row,
             MakeLabel("Tool keys B/E/G/I/S and brush digits 1-8 are fixed.", true),
             register: false);
-        AddFullRow(grid, ref row,
-            MakeLabel("Use Ctrl/Shift/Alt plus a key, for example Ctrl+Shift+Z.", true),
-            register: false);
         return WrapPage(grid);
+    }
+
+    private void BeginHotkeyCapture(HotkeyDef def, Button button)
+    {
+        if (_capturingAction != null && _hotkeyButtons.TryGetValue(_capturingAction, out Button? old))
+        {
+            old.Label = _capturePrevious;
+        }
+        _capturingAction = def.Action;
+        _capturePrevious = button.Label ?? def.DefaultAccel;
+        button.Label = I18n.Tr("Press a key...");
+        button.GrabFocus();
+        if (_hotkeyStatus != null)
+            _hotkeyStatus.Text = string.Format(I18n.Tr("Press a key combination for {0}. Esc cancels."), def.Label);
+    }
+
+    private void OnHotkeyKeyPress(object? sender, KeyPressEventArgs args)
+    {
+        if (_capturingAction == null)
+            return;
+        uint key = (uint)args.Event.Key;
+        Gdk.ModifierType state = args.Event.State;
+        bool ctrl = (state & Gdk.ModifierType.ControlMask) != 0;
+        bool shift = (state & Gdk.ModifierType.ShiftMask) != 0;
+        bool alt = (state & Gdk.ModifierType.Mod1Mask) != 0;
+        bool super = (state & Gdk.ModifierType.SuperMask) != 0;
+
+        if (key == 0xff1b && !ctrl && !shift && !alt && !super)
+        {
+            if (_hotkeyButtons.TryGetValue(_capturingAction, out Button? current))
+                current.Label = _capturePrevious;
+            _capturingAction = null;
+            if (_hotkeyStatus != null)
+                _hotkeyStatus.Text = I18n.Tr("Shortcut capture cancelled.");
+            args.RetVal = true;
+            return;
+        }
+
+        // Ignore bare modifier keys.
+        if (key >= 0xffe1 && key <= 0xffee)
+        {
+            args.RetVal = true;
+            return;
+        }
+
+        if (!ctrl && !shift && !alt && !super)
+        {
+            if (_hotkeyStatus != null)
+                _hotkeyStatus.Text = I18n.Tr("Hold Ctrl, Shift or Alt and press a key.");
+            args.RetVal = true;
+            return;
+        }
+
+        string? token = HotkeyKeyToken(key);
+        if (token == null)
+        {
+            if (_hotkeyStatus != null)
+                _hotkeyStatus.Text = I18n.Tr("That key is not supported for shortcuts.");
+            args.RetVal = true;
+            return;
+        }
+
+        var parts = new List<string>();
+        if (ctrl) parts.Add("Ctrl");
+        if (shift) parts.Add("Shift");
+        if (alt) parts.Add("Alt");
+        if (super) parts.Add("Super");
+        parts.Add(token.Length == 1 ? token.ToUpperInvariant() : token);
+        string accel = string.Join("+", parts);
+        if (!HotkeyCatalog.IsValid(accel))
+        {
+            if (_hotkeyStatus != null)
+                _hotkeyStatus.Text = string.Format(I18n.Tr("Invalid shortcut: {0}"), accel);
+            args.RetVal = true;
+            return;
+        }
+        if (_hotkeyButtons.TryGetValue(_capturingAction, out Button? button))
+            button.Label = accel;
+        if (_hotkeyStatus != null)
+            _hotkeyStatus.Text = string.Format(I18n.Tr("Shortcut set: {0}"), accel);
+        _capturingAction = null;
+        args.RetVal = true;
+    }
+
+    private static string? HotkeyKeyToken(uint key)
+    {
+        if (key >= 'a' && key <= 'z') return ((char)key).ToString();
+        if (key >= 'A' && key <= 'Z') return ((char)char.ToLowerInvariant((char)key)).ToString();
+        if (key >= '0' && key <= '9') return ((char)key).ToString();
+        return key switch
+        {
+            0xff08 => "BackSpace",
+            0xffff => "Delete",
+            0xff50 => "Home",
+            0xff57 => "End",
+            0xff55 => "Page_Up",
+            0xff56 => "Page_Down",
+            0xff52 => "Up",
+            0xff54 => "Down",
+            0xff51 => "Left",
+            0xff53 => "Right",
+            0xff0d => "Return",
+            0xff09 => "Tab",
+            0x020 => "space",
+            0x02b => "plus",
+            0x02d => "minus",
+            0x03d => "equal",
+            0x02c => "comma",
+            0x02e => "period",
+            0x02f => "slash",
+            0x05c => "backslash",
+            0x05b => "bracketleft",
+            0x05d => "bracketright",
+            0x027 => "apostrophe",
+            0x060 => "grave",
+            0x03b => "semicolon",
+            0xffbe => "f1", 0xffbf => "f2", 0xffc0 => "f3", 0xffc1 => "f4",
+            0xffc2 => "f5", 0xffc3 => "f6", 0xffc4 => "f7", 0xffc5 => "f8",
+            0xffc6 => "f9", 0xffc7 => "f10", 0xffc8 => "f11", 0xffc9 => "f12",
+            _ => null,
+        };
     }
 
     private bool ValidateAndApplyHotkeys()
@@ -288,9 +416,9 @@ public sealed class SettingsWindow : Gtk.Window
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (HotkeyDef def in HotkeyCatalog.All)
         {
-            if (!_hotkeyEntries.TryGetValue(def.Action, out Entry? entry))
+            if (!_hotkeyButtons.TryGetValue(def.Action, out Button? button))
                 continue;
-            string text = (entry.Text ?? "").Trim();
+            string text = (button.Label ?? "").Trim();
             if (text.Length == 0)
                 continue;
             if (!HotkeyCatalog.IsValid(text))
@@ -761,8 +889,8 @@ public sealed class SettingsWindow : Gtk.Window
         _config.WindowHeight = defaults.WindowHeight;
         _config.Hotkeys = HotkeyCatalog.Defaults;
         foreach (HotkeyDef def in HotkeyCatalog.All)
-            if (_hotkeyEntries.TryGetValue(def.Action, out Entry? entry))
-                entry.Text = def.DefaultAccel;
+            if (_hotkeyButtons.TryGetValue(def.Action, out Button? button))
+                button.Label = def.DefaultAccel;
         FillPaletteBookCombo(_paletteBook, _config.PaletteBook);
         _palettePreview.QueueDraw();
         _checkerPreview.QueueDraw();

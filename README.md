@@ -17,7 +17,9 @@ the same `settings.json` the editor watches, so settings apply live.
   sizes 1–8.
 - **Selections and fills** — drag a selection with `S`, click a colour region
   with the wand (`W`), fill with `Ctrl+BackSpace`, select everything with
-  `Ctrl+A`, or cancel with `Esc`. **Fill selection by colour** opens a palette
+  `Ctrl+A`, or cancel with `Esc`. The **wand** (`W`) selects the whole
+  connected drawing rather than a rectangle — useful before filling, noise or
+  cropping a sprite. **Fill selection by colour** opens a palette
   swatch dialog and fills the selected pixels with the chosen shade; painting,
   filling and noise all respect the selection.
 - **Context menu** — right-click the canvas for undo/redo, select all, cancel
@@ -41,17 +43,20 @@ the same `settings.json` the editor watches, so settings apply live.
 - **Drag and drop** — drop a `.tga` project or a `.png` / `.jpg` / `.webp`
   image anywhere on the editor to open it. Dropped images become new pixel
   projects (alpha preserved).
-- **Crop** — turn any rectangular selection into a new canvas size with
-  `Ctrl+Shift+X` (also in the right-click and app menus).
+- **Crop** — turn any selection into a new canvas size with `Ctrl+Shift+X`
+  (also in the right-click and app menus).
 - **TGA projects, PNG/JPEG/WebP export** — projects are 32-bit uncompressed
   TGA files (top-left origin, alpha preserved). The export dialog offers PNG
   (compression effort), JPEG (quality, white alpha compositing) and WebP
-  (quality or lossless), with format-aware file filters.
+  (quality or lossless), with format-aware file filters. The export dialog has
+  a visual crop preview with aspect presets (free, square/canvas, 4:3, 16:9),
+  a 10–1600 % scale control and a hard 4096 × 4096 px limit (larger output is
+  scaled down automatically).
 - **Separate settings window** — a C#/GtkSharp application for language, canvas
   defaults, brush size, zoom, grid visibility, palette book with a live palette
   preview, custom palettes, checkerboard colours, output folder, default
-  window size and every keyboard shortcut, split into General / Palettes /
-  Shortcuts tabs. The running editor reloads the file automatically.
+  window size and every keyboard shortcut (click a shortcut row, then press
+  the keys), split into General / Palettes / Shortcuts tabs. The running editor reloads the file automatically.
 - **Default project folder** — Save and Export dialogs open in
   `~/Documents/pxelem` (created automatically; override with
   `PXELEMENTA_OUTPUT_DIR`).
@@ -207,7 +212,7 @@ the editor always edits the active configuration.
   "window_height": 760,
   "language": "en",
   "custom_palettes": "Mine=#FF0000,#00FF00,#0000FF",
-  "hotkeys": "new=Ctrl+N;open=Ctrl+O;save=Ctrl+S;save-as=Ctrl+Shift+S;export=Ctrl+E;undo=Ctrl+Z;redo=Ctrl+Shift+Z;zoom-in=Ctrl+plus;zoom-out=Ctrl+minus;select-all=Ctrl+A;select-none=Ctrl+Shift+A;fill-selection=Ctrl+BackSpace;noise=Ctrl+Shift+N;settings=Ctrl+comma;close-tab=Ctrl+W;quit=Ctrl+Q"
+  "hotkeys": "new=Ctrl+N;open=Ctrl+O;save=Ctrl+S;save-as=Ctrl+Shift+S;export=Ctrl+E;undo=Ctrl+Z;redo=Ctrl+Shift+Z;zoom-in=Ctrl+plus;zoom-out=Ctrl+minus;select-all=Ctrl+A;select-none=Ctrl+Shift+A;fill-selection=Ctrl+BackSpace;crop=Ctrl+Shift+X;noise=Ctrl+Shift+N;settings=Ctrl+comma;close-tab=Ctrl+W;quit=Ctrl+Q"
 }
 ```
 
@@ -230,6 +235,7 @@ The `samples/` folder contains two small projects in the TGA format:
 
 - `samples/sunset-32x32.tga` — a 32 x 32 PICO-8-palette sunset
 - `samples/heart-16x16.tga` — a 16 x 16 heart icon
+- `samples/lighthouse-64x64.tga` — a 64 x 64 night lighthouse scene
 
 Open them with `./build/pxelementa --open samples/sunset-32x32.tga`.
 

@@ -4,6 +4,7 @@
 #include "pf_canvas.h"
 
 #include <math.h>
+#include <string.h>
 
 #include "pf_app.h"
 #include "pf_document.h"
@@ -55,13 +56,30 @@ static void brush_bounds(PFCanvas *canvas, int *offset, int *size)
 
 static bool inside_selection(const PFDocument *doc, int x, int y)
 {
-    if (!doc || !doc->sel_active)
-        return true;
-    int x0 = MIN(doc->sel_x0, doc->sel_x1);
-    int x1 = MAX(doc->sel_x0, doc->sel_x1);
-    int y0 = MIN(doc->sel_y0, doc->sel_y1);
-    int y1 = MAX(doc->sel_y0, doc->sel_y1);
-    return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+    return pf_document_selection_contains(doc, x, y);
+}
+
+static void set_rect_selection(PFDocument *doc, int x0, int y0, int x1, int y1)
+{
+    if (!doc || !doc->image || !pf_document_selection_ensure(doc))
+        return;
+    size_t total = (size_t)doc->image->w * (size_t)doc->image->h;
+    memset(doc->sel_mask, 0, total);
+    if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 >= doc->image->w) x1 = doc->image->w - 1;
+    if (y1 >= doc->image->h) y1 = doc->image->h - 1;
+    for (int y = y0; y <= y1; y++) {
+        memset(doc->sel_mask + (size_t)y * doc->image->w + x0, 1,
+               (size_t)(x1 - x0 + 1));
+    }
+    doc->sel_x0 = x0;
+    doc->sel_y0 = y0;
+    doc->sel_x1 = x1;
+    doc->sel_y1 = y1;
+    doc->sel_active = TRUE;
 }
 
 static void selection_bounds(const PFDocument *doc, int *x0, int *y0, int *x1,
@@ -216,9 +234,7 @@ static gboolean on_button_press(GtkWidget *widget, GdkEventButton *event)
     }
 
     if (app->tool == PF_TOOL_SELECT) {
-        doc->sel_active = TRUE;
-        doc->sel_x0 = doc->sel_x1 = x;
-        doc->sel_y0 = doc->sel_y1 = y;
+        set_rect_selection(doc, x, y, x, y);
         canvas->selecting = TRUE;
         canvas->sel_anchor_x = x;
         canvas->sel_anchor_y = y;
@@ -279,8 +295,8 @@ static gboolean on_motion(GtkWidget *widget, GdkEventMotion *event)
         canvas->hover_y = y;
         pf_ui_update_cursor(app, x, y, TRUE);
         if (canvas->selecting) {
-            doc->sel_x1 = x;
-            doc->sel_y1 = y;
+            set_rect_selection(doc, canvas->sel_anchor_x, canvas->sel_anchor_y,
+                               x, y);
             update_selection_status(canvas);
             gtk_widget_queue_draw(widget);
             return TRUE;
@@ -441,14 +457,41 @@ static gboolean on_draw(GtkWidget *widget, cairo_t *cr)
     if (doc->sel_active) {
         int x0, y0, x1, y1;
         selection_bounds(doc, &x0, &y0, &x1, &y1);
-        double dashes[2] = {4.0, 3.0};
-        cairo_set_source_rgba(cr, 1.0, 0.82, 0.35, 0.95);
-        cairo_set_line_width(cr, 1.0);
-        cairo_set_dash(cr, dashes, 2, 0);
-        cairo_rectangle(cr, x0 * zoom + 0.5, y0 * zoom + 0.5,
-                        (x1 - x0 + 1) * zoom - 1, (y1 - y0 + 1) * zoom - 1);
-        cairo_stroke(cr);
-        cairo_set_dash(cr, NULL, 0, 0);
+        cairo_set_source_rgba(cr, 1.0, 0.82, 0.35, 1.0);
+        if (doc->sel_mask) {
+            for (int y = y0; y <= y1; y++) {
+                for (int x = x0; x <= x1; x++) {
+                    if (!pf_document_selection_contains(doc, x, y))
+                        continue;
+                    double px = x * zoom;
+                    double py = y * zoom;
+                    if (!pf_document_selection_contains(doc, x, y - 1)) {
+                        cairo_rectangle(cr, px, py, zoom, 1);
+                        cairo_fill(cr);
+                    }
+                    if (!pf_document_selection_contains(doc, x, y + 1)) {
+                        cairo_rectangle(cr, px, py + zoom - 1, zoom, 1);
+                        cairo_fill(cr);
+                    }
+                    if (!pf_document_selection_contains(doc, x - 1, y)) {
+                        cairo_rectangle(cr, px, py, 1, zoom);
+                        cairo_fill(cr);
+                    }
+                    if (!pf_document_selection_contains(doc, x + 1, y)) {
+                        cairo_rectangle(cr, px + zoom - 1, py, 1, zoom);
+                        cairo_fill(cr);
+                    }
+                }
+            }
+        } else {
+            double dashes[2] = {4.0, 3.0};
+            cairo_set_line_width(cr, 1.0);
+            cairo_set_dash(cr, dashes, 2, 0);
+            cairo_rectangle(cr, x0 * zoom + 0.5, y0 * zoom + 0.5,
+                            (x1 - x0 + 1) * zoom - 1, (y1 - y0 + 1) * zoom - 1);
+            cairo_stroke(cr);
+            cairo_set_dash(cr, NULL, 0, 0);
+        }
     }
 
     cairo_restore(cr);

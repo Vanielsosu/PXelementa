@@ -252,13 +252,41 @@ bool pf_export_image(const PFImage *img, const char *path,
     if (quality > 100)
         quality = 100;
 
+    const PFImage *export_img = img;
+    PFImage *scaled = NULL;
+    if (img->w > PF_EXPORT_MAX_DIM || img->h > PF_EXPORT_MAX_DIM) {
+        int w = img->w;
+        int h = img->h;
+        if (w >= h) {
+            h = (int)(((long long)h * PF_EXPORT_MAX_DIM) / w);
+            w = PF_EXPORT_MAX_DIM;
+        } else {
+            w = (int)(((long long)w * PF_EXPORT_MAX_DIM) / h);
+            h = PF_EXPORT_MAX_DIM;
+        }
+        if (w < 1) w = 1;
+        if (h < 1) h = 1;
+        scaled = pf_image_scale(img, w, h);
+        if (!scaled) {
+            set_error("not enough memory to scale the export");
+            return false;
+        }
+        export_img = scaled;
+    }
+
+    bool ok;
     switch (options->format) {
     case PF_EXPORT_JPEG:
-        return save_jpeg(img, path, quality);
+        ok = save_jpeg(export_img, path, quality);
+        break;
     case PF_EXPORT_WEBP:
-        return save_webp(img, path, quality, options->lossless);
+        ok = save_webp(export_img, path, quality, options->lossless);
+        break;
     case PF_EXPORT_PNG:
     default:
-        return save_png(img, path, quality);
+        ok = save_png(export_img, path, quality);
+        break;
     }
+    pf_image_free(scaled);
+    return ok;
 }

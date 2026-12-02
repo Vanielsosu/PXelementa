@@ -8,6 +8,8 @@
 
 #include "pf_image.h"
 
+#define PF_EXPORT_MAX_DIM 4096
+
 typedef enum {
     PF_EXPORT_PNG = 0,
     PF_EXPORT_JPEG,

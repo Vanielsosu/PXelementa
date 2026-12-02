@@ -323,6 +323,11 @@ void pf_app_set_active(PFApp *app, PFDocument *doc)
     if (!app || app->active == doc)
         return;
     app->active = doc;
+    if (doc && doc->page && app->notebook) {
+        int page = gtk_notebook_page_num(GTK_NOTEBOOK(app->notebook), doc->page);
+        if (page >= 0)
+            gtk_notebook_set_current_page(GTK_NOTEBOOK(app->notebook), page);
+    }
     pf_ui_update_actions(app);
     pf_ui_update_status(app, NULL);
 }
@@ -393,6 +398,9 @@ void pf_app_select_all(PFApp *app)
     PFDocument *doc = app ? app->active : NULL;
     if (!doc || !doc->image)
         return;
+    if (!pf_document_selection_ensure(doc))
+        return;
+    memset(doc->sel_mask, 1, (size_t)doc->image->w * (size_t)doc->image->h);
     doc->sel_active = TRUE;
     doc->sel_x0 = 0;
     doc->sel_y0 = 0;
@@ -411,16 +419,19 @@ void pf_app_clear_selection(PFApp *app)
     PFDocument *doc = app ? app->active : NULL;
     if (!doc || !doc->sel_active)
         return;
-    doc->sel_active = FALSE;
+    pf_document_selection_clear(doc);
     if (doc->canvas)
         pf_canvas_refresh(PF_CANVAS(doc->canvas));
     pf_ui_update_status(app, pf_tr("Selection cleared"));
 }
 
 static bool smart_color_matches(PFColor a, PFColor b) {
-    if (a.a == 0 && b.a == 0)
-        return true;
-    return pf_color_eq(a, b);
+    /* The wand selects the whole connected drawing, not one flat colour:
+     * opaque art pixels belong to the object, transparent pixels to the
+     * background. */
+    if (b.a == 0)
+        return a.a == 0;
+    return a.a > 0;
 }
 
 void pf_app_crop_selection(PFApp *app)
@@ -450,9 +461,9 @@ void pf_app_crop_selection(PFApp *app)
         return;
     }
     pf_document_push_undo(doc);
+    pf_document_selection_clear(doc);
     pf_image_free(doc->image);
     doc->image = crop;
-    doc->sel_active = FALSE;
     pf_document_mark_dirty(doc);
     if (doc->canvas)
         pf_canvas_update_layout(PF_CANVAS(doc->canvas));
@@ -510,10 +521,23 @@ void pf_app_smart_select(PFApp *app, int x, int y)
             queue[tail++] = next;
         }
     }
+    if (count <= 0) {
+        g_free(queue);
+        g_free(seen);
+        return;
+    }
+    if (!pf_document_selection_ensure(doc)) {
+        g_free(queue);
+        g_free(seen);
+        return;
+    }
+    memset(doc->sel_mask, 0, (size_t)total);
+    for (int i = 0; i < total; i++) {
+        if (seen[i])
+            doc->sel_mask[i] = 1;
+    }
     g_free(queue);
     g_free(seen);
-    if (count <= 0)
-        return;
     doc->sel_active = TRUE;
     doc->sel_x0 = min_x;
     doc->sel_y0 = min_y;
@@ -534,15 +558,13 @@ void pf_app_fill_selection_with_color(PFApp *app, PFColor color)
             pf_ui_update_status(app, pf_tr("Select an area first (S or Ctrl+A)"));
         return;
     }
-    int x0 = doc->sel_x0 < doc->sel_x1 ? doc->sel_x0 : doc->sel_x1;
-    int x1 = doc->sel_x0 > doc->sel_x1 ? doc->sel_x0 : doc->sel_x1;
-    int y0 = doc->sel_y0 < doc->sel_y1 ? doc->sel_y0 : doc->sel_y1;
-    int y1 = doc->sel_y0 > doc->sel_y1 ? doc->sel_y0 : doc->sel_y1;
     color.a = 255;
     pf_document_push_undo(doc);
     int count = 0;
-    for (int y = y0; y <= y1; y++) {
-        for (int x = x0; x <= x1; x++) {
+    for (int y = 0; y < doc->image->h; y++) {
+        for (int x = 0; x < doc->image->w; x++) {
+            if (!pf_document_selection_contains(doc, x, y))
+                continue;
             pf_image_set(doc->image, x, y, color);
             count++;
         }
@@ -566,16 +588,14 @@ void pf_app_fill_selection(PFApp *app)
             pf_ui_update_status(app, pf_tr("Select an area first (S or Ctrl+A)"));
         return;
     }
-    int x0 = doc->sel_x0 < doc->sel_x1 ? doc->sel_x0 : doc->sel_x1;
-    int x1 = doc->sel_x0 > doc->sel_x1 ? doc->sel_x0 : doc->sel_x1;
-    int y0 = doc->sel_y0 < doc->sel_y1 ? doc->sel_y0 : doc->sel_y1;
-    int y1 = doc->sel_y0 > doc->sel_y1 ? doc->sel_y0 : doc->sel_y1;
     pf_document_push_undo(doc);
     PFColor fill = app->primary;
     fill.a = 255;
     int count = 0;
-    for (int y = y0; y <= y1; y++) {
-        for (int x = x0; x <= x1; x++) {
+    for (int y = 0; y < doc->image->h; y++) {
+        for (int x = 0; x < doc->image->w; x++) {
+            if (!pf_document_selection_contains(doc, x, y))
+                continue;
             pf_image_set(doc->image, x, y, fill);
             count++;
         }

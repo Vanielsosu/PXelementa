@@ -835,8 +835,8 @@ void pf_ui_attach_document(PFApp *app, PFDocument *doc)
     int page = gtk_notebook_append_page(GTK_NOTEBOOK(app->notebook), doc->page, tab_box);
     gtk_container_child_set(GTK_CONTAINER(app->notebook), doc->page,
                             "tab-expand", FALSE, NULL);
-    gtk_notebook_set_current_page(GTK_NOTEBOOK(app->notebook), page);
     gtk_widget_show_all(doc->page);
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(app->notebook), page);
     pf_document_refresh_title(doc);
     pf_ui_update_actions(app);
     pf_ui_update_status(app, NULL);
@@ -1605,7 +1605,249 @@ typedef struct {
     GtkWidget *quality;
     GtkWidget *quality_label;
     GtkWidget *lossless;
+    GtkWidget *preview;
+    GtkWidget *aspect;
+    GtkWidget *scale;
+    GtkWidget *info;
+    PFImage *image;
+    int crop_x;
+    int crop_y;
+    int crop_w;
+    int crop_h;
+    int aspect_mode; /* 0 free, 1 square, 2 4:3, 3 16:9 */
+    bool dragging;
+    int drag_x;
+    int drag_y;
+    double fit_x;
+    double fit_y;
+    double fit_scale;
 } PFExportOptionsUi;
+
+static double export_aspect_ratio(const PFExportOptionsUi *ui)
+{
+    switch (ui->aspect_mode) {
+    case 1:
+        return 1.0;
+    case 2:
+        return 4.0 / 3.0;
+    case 3:
+        return 16.0 / 9.0;
+    default:
+        return 0.0;
+    }
+}
+
+static void export_preview_fit(PFExportOptionsUi *ui)
+{
+    GtkAllocation a;
+    gtk_widget_get_allocation(ui->preview, &a);
+    int w = ui->image->w;
+    int h = ui->image->h;
+    double sx = (a.width - 16.0) / w;
+    double sy = (a.height - 16.0) / h;
+    ui->fit_scale = sx < sy ? sx : sy;
+    if (ui->fit_scale < 1.0)
+        ui->fit_scale = 1.0;
+    ui->fit_x = (a.width - w * ui->fit_scale) / 2.0;
+    ui->fit_y = (a.height - h * ui->fit_scale) / 2.0;
+}
+
+static void export_preview_clamp_crop(PFExportOptionsUi *ui)
+{
+    if (ui->crop_w < 1) ui->crop_w = 1;
+    if (ui->crop_h < 1) ui->crop_h = 1;
+    if (ui->crop_x < 0) ui->crop_x = 0;
+    if (ui->crop_y < 0) ui->crop_y = 0;
+    if (ui->crop_x + ui->crop_w > ui->image->w)
+        ui->crop_x = ui->image->w - ui->crop_w;
+    if (ui->crop_y + ui->crop_h > ui->image->h)
+        ui->crop_y = ui->image->h - ui->crop_h;
+    if (ui->crop_x < 0) { ui->crop_w += ui->crop_x; ui->crop_x = 0; }
+    if (ui->crop_y < 0) { ui->crop_h += ui->crop_y; ui->crop_y = 0; }
+    if (ui->crop_w > ui->image->w) ui->crop_w = ui->image->w;
+    if (ui->crop_h > ui->image->h) ui->crop_h = ui->image->h;
+}
+
+static void export_preview_set_aspect(PFExportOptionsUi *ui)
+{
+    double ratio = export_aspect_ratio(ui);
+    if (ratio <= 0.0) {
+        ui->crop_x = 0;
+        ui->crop_y = 0;
+        ui->crop_w = ui->image->w;
+        ui->crop_h = ui->image->h;
+        return;
+    }
+    double img_ratio = (double)ui->image->w / (double)ui->image->h;
+    if (img_ratio > ratio) {
+        ui->crop_h = ui->image->h;
+        ui->crop_w = (int)(ui->crop_h * ratio);
+    } else {
+        ui->crop_w = ui->image->w;
+        ui->crop_h = (int)(ui->crop_w / ratio);
+    }
+    export_preview_clamp_crop(ui);
+    ui->crop_x = (ui->image->w - ui->crop_w) / 2;
+    ui->crop_y = (ui->image->h - ui->crop_h) / 2;
+}
+
+static void export_preview_update_info(PFExportOptionsUi *ui)
+{
+    int pct = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui->scale));
+    long long w = (long long)ui->crop_w * pct / 100;
+    long long h = (long long)ui->crop_h * pct / 100;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (w > PF_EXPORT_MAX_DIM || h > PF_EXPORT_MAX_DIM) {
+        if (w >= h) {
+            h = h * PF_EXPORT_MAX_DIM / w;
+            w = PF_EXPORT_MAX_DIM;
+        } else {
+            w = w * PF_EXPORT_MAX_DIM / h;
+            h = PF_EXPORT_MAX_DIM;
+        }
+    }
+    char *text = g_strdup_printf(pf_tr("Crop %d x %d  ->  output %lld x %lld px"),
+                                 ui->crop_w, ui->crop_h, w, h);
+    gtk_label_set_text(GTK_LABEL(ui->info), text);
+    g_free(text);
+    gtk_widget_queue_draw(ui->preview);
+}
+
+static gboolean on_export_preview_draw(GtkWidget *widget, cairo_t *cr,
+                                       gpointer data)
+{
+    PFExportOptionsUi *ui = data;
+    GtkAllocation a;
+    gtk_widget_get_allocation(widget, &a);
+    cairo_set_source_rgba(cr, 0.09, 0.09, 0.12, 1.0);
+    cairo_paint(cr);
+    export_preview_fit(ui);
+    double ix = ui->fit_x;
+    double iy = ui->fit_y;
+    double iw = ui->image->w * ui->fit_scale;
+    double ih = ui->image->h * ui->fit_scale;
+    cairo_set_source_rgba(cr, 0.16, 0.16, 0.19, 1.0);
+    cairo_rectangle(cr, ix, iy, iw, ih);
+    cairo_fill(cr);
+    GdkPixbuf *pixbuf = gdk_pixbuf_new_from_data(
+        (const guchar *)ui->image->px, GDK_COLORSPACE_RGB, TRUE, 8,
+        ui->image->w, ui->image->h, ui->image->w * 4, NULL, NULL);
+    if (pixbuf) {
+        GdkPixbuf *scaled = gdk_pixbuf_scale_simple(
+            pixbuf, (int)(iw + 0.5), (int)(ih + 0.5), GDK_INTERP_NEAREST);
+        g_object_unref(pixbuf);
+        if (scaled) {
+            gdk_cairo_set_source_pixbuf(cr, scaled, ix, iy);
+            cairo_paint(cr);
+            g_object_unref(scaled);
+        }
+    }
+    double cx = ix + ui->crop_x * ui->fit_scale;
+    double cy = iy + ui->crop_y * ui->fit_scale;
+    double cw = ui->crop_w * ui->fit_scale;
+    double ch = ui->crop_h * ui->fit_scale;
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.45);
+    cairo_rectangle(cr, ix, iy, iw, cy - iy);
+    cairo_rectangle(cr, ix, cy + ch, iw, iy + ih - (cy + ch));
+    cairo_rectangle(cr, ix, cy, cx - ix, ch);
+    cairo_rectangle(cr, cx + cw, cy, ix + iw - (cx + cw), ch);
+    cairo_fill(cr);
+    double dashes[2] = {5.0, 4.0};
+    cairo_set_source_rgba(cr, 1.0, 0.82, 0.35, 1.0);
+    cairo_set_line_width(cr, 1.5);
+    cairo_set_dash(cr, dashes, 2, 0);
+    cairo_rectangle(cr, cx + 0.5, cy + 0.5, cw - 1.0, ch - 1.0);
+    cairo_stroke(cr);
+    cairo_set_dash(cr, NULL, 0, 0);
+    return TRUE;
+}
+
+static void export_preview_map(PFExportOptionsUi *ui, double ex, double ey,
+                               int *px, int *py)
+{
+    *px = (int)((ex - ui->fit_x) / ui->fit_scale);
+    *py = (int)((ey - ui->fit_y) / ui->fit_scale);
+    if (*px < 0) *px = 0;
+    if (*py < 0) *py = 0;
+    if (*px >= ui->image->w) *px = ui->image->w - 1;
+    if (*py >= ui->image->h) *py = ui->image->h - 1;
+}
+
+static gboolean on_export_preview_press(GtkWidget *widget, GdkEventButton *event,
+                                        gpointer data)
+{
+    PFExportOptionsUi *ui = data;
+    if (event->button != 1)
+        return FALSE;
+    export_preview_fit(ui);
+    int x, y;
+    export_preview_map(ui, event->x, event->y, &x, &y);
+    ui->drag_x = x;
+    ui->drag_y = y;
+    ui->dragging = TRUE;
+    ui->crop_x = x;
+    ui->crop_y = y;
+    ui->crop_w = 1;
+    ui->crop_h = 1;
+    export_preview_update_info(ui);
+    return TRUE;
+}
+
+static gboolean on_export_preview_motion(GtkWidget *widget, GdkEventMotion *event,
+                                         gpointer data)
+{
+    PFExportOptionsUi *ui = data;
+    if (!ui->dragging)
+        return FALSE;
+    int x, y;
+    export_preview_map(ui, event->x, event->y, &x, &y);
+    int x0 = MIN(ui->drag_x, x);
+    int y0 = MIN(ui->drag_y, y);
+    int w = abs(x - ui->drag_x) + 1;
+    int h = abs(y - ui->drag_y) + 1;
+    double ratio = export_aspect_ratio(ui);
+    if (ratio > 0.0) {
+        if ((double)w / h > ratio)
+            w = (int)(h * ratio);
+        else
+            h = (int)(w / ratio);
+        if (w < 1) w = 1;
+        if (h < 1) h = 1;
+    }
+    ui->crop_x = x0;
+    ui->crop_y = y0;
+    ui->crop_w = w;
+    ui->crop_h = h;
+    export_preview_clamp_crop(ui);
+    export_preview_update_info(ui);
+    return TRUE;
+}
+
+static gboolean on_export_preview_release(GtkWidget *widget, GdkEventButton *event,
+                                          gpointer data)
+{
+    (void)widget;
+    (void)event;
+    PFExportOptionsUi *ui = data;
+    ui->dragging = FALSE;
+    export_preview_update_info(ui);
+    return TRUE;
+}
+
+static void on_export_aspect_changed(GtkComboBox *combo, gpointer data)
+{
+    PFExportOptionsUi *ui = data;
+    ui->aspect_mode = gtk_combo_box_get_active(combo);
+    export_preview_set_aspect(ui);
+    export_preview_update_info(ui);
+}
+
+static void on_export_scale_changed(GtkSpinButton *spin, gpointer data)
+{
+    (void)spin;
+    export_preview_update_info(data);
+}
 
 static void on_export_format_changed(GtkComboBox *combo, gpointer data)
 {
@@ -1623,26 +1865,53 @@ static void on_export_format_changed(GtkComboBox *combo, gpointer data)
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(ui->lossless), FALSE);
 }
 
-static bool export_options_dialog(PFApp *app, PFExportOptions *options)
+static bool export_options_dialog(PFApp *app, PFDocument *doc,
+                                  PFExportOptions *options, int *crop_x,
+                                  int *crop_y, int *crop_w, int *crop_h,
+                                  int *scale_pct)
 {
     GtkWidget *dialog = gtk_dialog_new_with_buttons(
         pf_tr("Export image"), GTK_WINDOW(app->window),
         GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, pf_tr("Cancel"),
         GTK_RESPONSE_CANCEL, pf_tr("Continue"), GTK_RESPONSE_ACCEPT, NULL);
-    gtk_window_set_default_size(GTK_WINDOW(dialog), 460, 230);
+    gtk_window_set_default_size(GTK_WINDOW(dialog), 760, 560);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
 
     GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    gtk_widget_set_margin_start(outer, 14);
+    gtk_widget_set_margin_end(outer, 14);
+    gtk_widget_set_margin_top(outer, 10);
+    gtk_widget_set_margin_bottom(outer, 6);
+
+    PFExportOptionsUi ui = {0};
+    ui.image = doc->image;
+    ui.crop_x = 0;
+    ui.crop_y = 0;
+    ui.crop_w = doc->image->w;
+    ui.crop_h = doc->image->h;
+
+    ui.preview = gtk_drawing_area_new();
+    gtk_widget_set_size_request(ui.preview, 430, 460);
+    gtk_widget_add_events(ui.preview, GDK_BUTTON_PRESS_MASK |
+                                        GDK_BUTTON_RELEASE_MASK |
+                                        GDK_POINTER_MOTION_MASK);
+    g_signal_connect(ui.preview, "draw", G_CALLBACK(on_export_preview_draw), &ui);
+    g_signal_connect(ui.preview, "button-press-event",
+                     G_CALLBACK(on_export_preview_press), &ui);
+    g_signal_connect(ui.preview, "motion-notify-event",
+                     G_CALLBACK(on_export_preview_motion), &ui);
+    g_signal_connect(ui.preview, "button-release-event",
+                     G_CALLBACK(on_export_preview_release), &ui);
+    GtkWidget *preview_frame = gtk_frame_new(NULL);
+    gtk_container_add(GTK_CONTAINER(preview_frame), ui.preview);
+    gtk_box_pack_start(GTK_BOX(outer), preview_frame, TRUE, TRUE, 0);
+
     GtkWidget *grid = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(grid), 10);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
-    gtk_widget_set_margin_start(grid, 16);
-    gtk_widget_set_margin_end(grid, 16);
-    gtk_widget_set_margin_top(grid, 12);
-    gtk_widget_set_margin_bottom(grid, 8);
+    gtk_widget_set_valign(grid, GTK_ALIGN_START);
 
-    GtkWidget *format_label = gtk_label_new(pf_tr("Format"));
-    gtk_widget_set_halign(format_label, GTK_ALIGN_START);
-    PFExportOptionsUi ui = {0};
     ui.format = gtk_combo_box_text_new();
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui.format),
                                    "PNG (lossless, compressed)");
@@ -1650,7 +1919,7 @@ static bool export_options_dialog(PFApp *app, PFExportOptions *options)
                                    "JPEG (lossy)");
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui.format),
                                    "WebP (lossy or lossless)");
-    gtk_grid_attach(GTK_GRID(grid), format_label, 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), gtk_label_new(pf_tr("Format")), 0, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), ui.format, 1, 0, 1, 1);
 
     ui.quality_label = gtk_label_new(pf_tr("Quality (1-100)"));
@@ -1664,11 +1933,47 @@ static bool export_options_dialog(PFApp *app, PFExportOptions *options)
     ui.lossless = gtk_check_button_new_with_label(pf_tr("WebP lossless"));
     gtk_grid_attach(GTK_GRID(grid), ui.lossless, 1, 2, 1, 1);
 
-    gtk_box_pack_start(GTK_BOX(content), grid, TRUE, TRUE, 0);
+    ui.aspect = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui.aspect),
+                                   pf_tr("Free crop"));
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui.aspect),
+                                   pf_tr("Square (canvas)"));
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui.aspect), "4:3");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(ui.aspect), "16:9");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(ui.aspect), 0);
+    gtk_grid_attach(GTK_GRID(grid), gtk_label_new(pf_tr("Crop aspect")), 0, 3, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), ui.aspect, 1, 3, 1, 1);
+
+    ui.scale = gtk_spin_button_new_with_range(10, 1600, 10);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(ui.scale), 100);
+    gtk_grid_attach(GTK_GRID(grid), gtk_label_new(pf_tr("Scale (%)")), 0, 4, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), ui.scale, 1, 4, 1, 1);
+
+    ui.info = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(ui.info), 0.0f);
+    gtk_label_set_line_wrap(GTK_LABEL(ui.info), TRUE);
+    gtk_widget_set_hexpand(ui.info, TRUE);
+    gtk_grid_attach(GTK_GRID(grid), ui.info, 0, 5, 2, 1);
+
+    GtkWidget *hint = gtk_label_new(
+        pf_tr("Drag on the preview to crop. Exports are capped at 4096x4096 px."));
+    gtk_label_set_xalign(GTK_LABEL(hint), 0.0f);
+    gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
+    gtk_grid_attach(GTK_GRID(grid), hint, 0, 6, 2, 1);
+
+    gtk_box_pack_start(GTK_BOX(outer), grid, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(content), outer, TRUE, TRUE, 0);
     g_signal_connect(ui.format, "changed",
                      G_CALLBACK(on_export_format_changed), &ui);
+    g_signal_connect(ui.aspect, "changed",
+                     G_CALLBACK(on_export_aspect_changed), &ui);
+    g_signal_connect(ui.scale, "value-changed",
+                     G_CALLBACK(on_export_scale_changed), &ui);
+    g_signal_connect(ui.scale, "changed",
+                     G_CALLBACK(on_export_scale_changed), &ui);
     gtk_combo_box_set_active(GTK_COMBO_BOX(ui.format), 0);
     on_export_format_changed(GTK_COMBO_BOX(ui.format), &ui);
+    export_preview_update_info(&ui);
     gtk_widget_show_all(dialog);
 
     bool accepted = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT;
@@ -1680,6 +1985,11 @@ static bool export_options_dialog(PFApp *app, PFExportOptions *options)
         options->quality = (int)gtk_range_get_value(GTK_RANGE(ui.quality));
         options->lossless =
             gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(ui.lossless));
+        *crop_x = ui.crop_x;
+        *crop_y = ui.crop_y;
+        *crop_w = ui.crop_w;
+        *crop_h = ui.crop_h;
+        *scale_pct = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ui.scale));
     }
     gtk_widget_destroy(dialog);
     return accepted;
@@ -1691,7 +2001,9 @@ bool pf_ui_export_dialog(PFApp *app, PFDocument *doc)
         return FALSE;
 
     PFExportOptions options = {PF_EXPORT_PNG, 90, false};
-    if (!export_options_dialog(app, &options))
+    int crop_x = 0, crop_y = 0, crop_w = 0, crop_h = 0, scale_pct = 100;
+    if (!export_options_dialog(app, doc, &options, &crop_x, &crop_y, &crop_w,
+                               &crop_h, &scale_pct))
         return FALSE;
 
     const char *extension = pf_export_format_extension(options.format);
@@ -1737,14 +2049,43 @@ bool pf_ui_export_dialog(PFApp *app, PFDocument *doc)
         char *filename = gtk_file_chooser_get_filename(chooser);
         char *path = ensure_extension(filename, extension);
         g_free(filename);
-        if (pf_document_export_image(doc, path, &options)) {
-            exported = TRUE;
-            char *message = g_strdup_printf(pf_tr("Exported %s"), path);
-            pf_ui_update_status(app, message);
-            g_free(message);
-        } else {
+        PFImage *crop = pf_image_crop(doc->image, crop_x, crop_y, crop_w, crop_h);
+        if (!crop) {
             pf_ui_error(app, pf_tr("Could not export image"),
-                        pf_document_last_error());
+                        pf_tr("Could not crop the image."));
+        } else {
+            int out_w = (int)(((long long)crop->w * scale_pct) / 100);
+            int out_h = (int)(((long long)crop->h * scale_pct) / 100);
+            if (out_w < 1) out_w = 1;
+            if (out_h < 1) out_h = 1;
+            if (out_w > PF_EXPORT_MAX_DIM || out_h > PF_EXPORT_MAX_DIM) {
+                if (out_w >= out_h) {
+                    out_h = (int)(((long long)out_h * PF_EXPORT_MAX_DIM) / out_w);
+                    out_w = PF_EXPORT_MAX_DIM;
+                } else {
+                    out_w = (int)(((long long)out_w * PF_EXPORT_MAX_DIM) / out_h);
+                    out_h = PF_EXPORT_MAX_DIM;
+                }
+            }
+            PFImage *final = crop;
+            if (out_w != crop->w || out_h != crop->h) {
+                final = pf_image_scale(crop, out_w, out_h);
+                pf_image_free(crop);
+            }
+            if (!final) {
+                pf_ui_error(app, pf_tr("Could not export image"),
+                            pf_tr("Not enough memory to scale the image."));
+            } else if (pf_export_image(final, path, &options)) {
+                exported = TRUE;
+                char *message = g_strdup_printf(pf_tr("Exported %s (%d x %d)"),
+                                                path, final->w, final->h);
+                pf_ui_update_status(app, message);
+                g_free(message);
+            } else {
+                pf_ui_error(app, pf_tr("Could not export image"),
+                            pf_export_last_error());
+            }
+            pf_image_free(final);
         }
         g_free(path);
     }

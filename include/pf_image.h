@@ -10,7 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PF_MAX_CANVAS 512
+#define PF_MAX_CANVAS 4096
 #define PF_MIN_CANVAS 1
 
 typedef struct {
@@ -27,6 +27,7 @@ bool pf_image_size_ok(int w, int h);
 PFImage *pf_image_new(int w, int h);
 PFImage *pf_image_clone(const PFImage *src);
 PFImage *pf_image_crop(const PFImage *src, int x, int y, int w, int h);
+PFImage *pf_image_scale(const PFImage *src, int w, int h);
 void pf_image_free(PFImage *img);
 void pf_image_clear(PFImage *img);
 void pf_image_fill(PFImage *img, PFColor c);

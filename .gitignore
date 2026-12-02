@@ -15,3 +15,6 @@ settings/obj/
 # Editor backups
 *~
 *.tga.bak
+
+# Local sandbox caches
+.scratch/

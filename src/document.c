@@ -218,10 +218,46 @@ void pf_document_free(PFDocument *doc)
         gtk_widget_destroy(doc->page);
     snapshots_clear(&doc->undo, &doc->undo_count, &doc->undo_cap);
     snapshots_clear(&doc->redo, &doc->redo_count, &doc->redo_cap);
+    pf_document_selection_clear(doc);
     pf_image_free(doc->image);
     g_free(doc->path);
     g_free(doc->title);
     g_free(doc);
+}
+
+bool pf_document_selection_ensure(PFDocument *doc)
+{
+    if (!doc || !doc->image)
+        return FALSE;
+    size_t total = (size_t)doc->image->w * (size_t)doc->image->h;
+    if (!doc->sel_mask)
+        doc->sel_mask = g_try_new0(unsigned char, total);
+    return doc->sel_mask != NULL;
+}
+
+void pf_document_selection_clear(PFDocument *doc)
+{
+    if (!doc)
+        return;
+    g_free(doc->sel_mask);
+    doc->sel_mask = NULL;
+    doc->sel_active = FALSE;
+    doc->sel_x0 = doc->sel_y0 = doc->sel_x1 = doc->sel_y1 = 0;
+}
+
+bool pf_document_selection_contains(const PFDocument *doc, int x, int y)
+{
+    if (!doc || !doc->sel_active)
+        return TRUE;
+    if (!doc->image || x < 0 || y < 0 || x >= doc->image->w || y >= doc->image->h)
+        return FALSE;
+    if (doc->sel_mask)
+        return doc->sel_mask[(size_t)y * (size_t)doc->image->w + (size_t)x] != 0;
+    int x0 = MIN(doc->sel_x0, doc->sel_x1);
+    int x1 = MAX(doc->sel_x0, doc->sel_x1);
+    int y0 = MIN(doc->sel_y0, doc->sel_y1);
+    int y1 = MAX(doc->sel_y0, doc->sel_y1);
+    return x >= x0 && x <= x1 && y >= y0 && y <= y1;
 }
 
 void pf_document_push_undo(PFDocument *doc)
@@ -248,6 +284,7 @@ void pf_document_undo(PFDocument *doc)
     if (!doc || doc->undo_count == 0)
         return;
     PFImage *previous = snapshot_pop(&doc->undo, &doc->undo_count);
+    pf_document_selection_clear(doc);
     snapshot_push(&doc->redo, &doc->redo_count, &doc->redo_cap, doc->image);
     doc->image = previous;
     pf_canvas_refresh(PF_CANVAS(doc->canvas));
@@ -261,6 +298,7 @@ void pf_document_redo(PFDocument *doc)
     if (!doc || doc->redo_count == 0)
         return;
     PFImage *next = snapshot_pop(&doc->redo, &doc->redo_count);
+    pf_document_selection_clear(doc);
     snapshot_push(&doc->undo, &doc->undo_count, &doc->undo_cap, doc->image);
     doc->image = next;
     pf_canvas_refresh(PF_CANVAS(doc->canvas));
