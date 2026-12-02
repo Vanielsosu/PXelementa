@@ -76,7 +76,6 @@ Sample projects live in [`samples/`](samples/): `sunset-32x32.tga`,
 
 ![Noise generator with four algorithms](docs/screenshots/noise-dialog.png)
 
-![Tabbed settings window](docs/screenshots/settings-general.png)
 
 ## Requirements
 
