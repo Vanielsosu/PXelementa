@@ -4,8 +4,8 @@
  * Shortcuts are stored as a compact string in the shared JSON settings:
  *   new=Ctrl+N;open=Ctrl+O;save=Ctrl+S;...
  *
- * The editor converts each entry to a GTK accelerator; the C# settings
- * window edits and validates the same string.
+ * The editor converts each entry to a GTK accelerator, and the native
+ * GTK3 settings dialog edits and validates the same string.
  */
 #ifndef PF_HOTKEYS_H
 #define PF_HOTKEYS_H

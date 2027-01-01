@@ -7,7 +7,6 @@
 #include <gtk/gtk.h>
 #include <stdbool.h>
 #include <sys/types.h>
-#include <time.h>
 
 #include "pf_config.h"
 #include "pf_image.h"
@@ -40,6 +39,9 @@ typedef struct PFApp {
     GtkWidget *color_button;
     GtkWidget *brush_spin;
     GtkWidget *tool_buttons[PF_TOOL_COUNT];
+    GtkWidget *section_symmetry;
+    GtkWidget *sym_h_button;
+    GtkWidget *sym_v_button;
     GtkWidget *welcome_page;
     GtkWidget *undo_button;
     GtkWidget *redo_button;
@@ -61,6 +63,7 @@ typedef struct PFApp {
     GtkWidget *section_shortcuts;
     GtkWidget *welcome_subtitle;
     GtkWidget *welcome_create;
+    GtkWidget *welcome_custom;
     GtkWidget *welcome_or;
     GtkWidget *welcome_open;
     GtkWidget *shortcut_label;
@@ -72,14 +75,9 @@ typedef struct PFApp {
     PFColor secondary;
     int brush_size;
     PFTool tool;
+    unsigned int symmetry_mode;
     int zoom;
     bool show_grid;
-
-    time_t config_mtime;
-    guint config_poll_id;
-    GPid settings_pid;
-    guint settings_watch_id;
-    char *settings_cmd;
 
     gboolean quitting;
 } PFApp;
@@ -92,6 +90,7 @@ void pf_app_free(PFApp *app);
 
 void pf_app_set_active(PFApp *app, PFDocument *doc);
 void pf_app_set_tool(PFApp *app, PFTool tool);
+void pf_app_toggle_symmetry(PFApp *app, unsigned int flag);
 void pf_app_zoom_step(PFApp *app, int direction);
 void pf_app_set_zoom(PFApp *app, int zoom);
 void pf_app_toggle_grid(PFApp *app);

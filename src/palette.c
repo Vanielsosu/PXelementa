@@ -238,8 +238,7 @@ const int pf_palette_builtin_count = PF_PALETTE_BUILTIN_COUNT;
 /* ------------------------------------------------------------------ */
 /* User-defined colour books.  Stored in the flat configuration as a   */
 /* single string: "Name=#RRGGBB,#RRGGBB;Other=#RRGGBB,...".  The        */
-/* editor only instantiates books from this string, so the C# settings */
-/* window and the editor always agree on the list.                     */
+/* editor and its native settings dialog both read/write this format.   */
 /* ------------------------------------------------------------------ */
 
 static PFPaletteBook g_custom[PF_PALETTE_CUSTOM_MAX];

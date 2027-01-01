@@ -17,7 +17,6 @@ export GSETTINGS_BACKEND=memory
 export XDG_CONFIG_HOME="$WORK/xdg-config"
 export XDG_CACHE_HOME="$WORK/xdg-cache"
 export PXELEMENTA_CONFIG="$WORK/settings.json"
-export PXELEMENTA_SETTINGS="$BUILD_DIR/settings/pxelementa-settings"
 export PXELEMENTA_OUTPUT_DIR="$WORK/output"
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$PXELEMENTA_OUTPUT_DIR"
 

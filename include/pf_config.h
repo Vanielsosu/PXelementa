@@ -1,9 +1,8 @@
 /*
  * PXelementa - shared configuration.
  *
- * The C editor and the C# settings window read and write the same small
- * JSON document.  Defaults live here; the settings application mirrors
- * this file's schema (see settings/AppConfig.cs).
+ * The editor and its integrated GTK3 settings dialog read and write
+ * the same small JSON document.
  */
 #ifndef PF_CONFIG_H
 #define PF_CONFIG_H

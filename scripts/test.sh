@@ -41,3 +41,10 @@ PXELEMENTA_CONFIG="$BUILD_DIR/test-artifacts/settings.json" "$BUILD_DIR/test_cor
     "$ROOT/tests/test_noise.c" \
     -o "$BUILD_DIR/test_noise" -lm
 "$BUILD_DIR/test_noise"
+
+"$CC" -std=c11 -O2 -Wall -Wextra \
+    -I"$ROOT/include" \
+    "$ROOT/src/image.c" "$ROOT/src/symmetry.c" \
+    "$ROOT/tests/test_symmetry.c" \
+    -o "$BUILD_DIR/test_symmetry"
+"$BUILD_DIR/test_symmetry"

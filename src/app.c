@@ -5,7 +5,6 @@
 
 #include <glib/gstdio.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #include "pf_canvas.h"
 #include "pf_config.h"
@@ -13,6 +12,8 @@
 #include "pf_hotkeys.h"
 #include "pf_i18n.h"
 #include "pf_palette.h"
+#include "pf_settings.h"
+#include "pf_symmetry.h"
 #include "pf_ui.h"
 
 PFApp *pf_app = NULL;
@@ -78,12 +79,10 @@ static void action_select_all(GSimpleAction *action, GVariant *parameter, gpoint
 static void action_select_none(GSimpleAction *action, GVariant *parameter, gpointer data);
 static void action_fill_selection(GSimpleAction *action, GVariant *parameter, gpointer data);
 static void action_noise(GSimpleAction *action, GVariant *parameter, gpointer data);
-static gboolean on_config_poll(gpointer data);
 static gboolean on_delete_event(GtkWidget *widget, GdkEvent *event, gpointer data);
 static void on_window_destroy(GtkWidget *widget, gpointer data);
 static gboolean on_key_press(GtkWidget *widget, GdkEventKey *event, gpointer data);
 static void install_accelerators(PFApp *app);
-static void on_settings_child_exit(GPid pid, gint status, gpointer data);
 
 static const GActionEntry app_entries[] = {
     {"new", action_new, NULL, NULL, NULL, {0}},
@@ -118,47 +117,6 @@ static PFColor first_palette_color(const char *book_name)
     return pf_color_rgba(255, 255, 255, 255);
 }
 
-static char *find_settings_command(void)
-{
-    const char *env = g_getenv("PXELEMENTA_SETTINGS");
-    if (env && *env)
-        return g_strdup(env);
-
-    char *exe = g_file_read_link("/proc/self/exe", NULL);
-    if (!exe)
-        exe = g_strdup(g_get_prgname());
-    char *dir = g_path_get_dirname(exe);
-    char *candidates[8];
-    int count = 0;
-    candidates[count++] = g_build_filename(dir, "pxelementa-settings", NULL);
-    candidates[count++] =
-        g_build_filename(dir, "settings", "pxelementa-settings", NULL);
-    candidates[count++] = g_build_filename(dir, "..", "settings", "pxelementa-settings",
-                                           NULL);
-    candidates[count++] = g_build_filename(
-        dir, "..", "settings", "bin", "Release", "net10.0", "pxelementa-settings", NULL);
-    candidates[count++] = g_build_filename(
-        dir, "..", "settings", "bin", "Debug", "net10.0", "pxelementa-settings", NULL);
-    candidates[count++] =
-        g_build_filename(dir, "..", "settings", "publish", "pxelementa-settings", NULL);
-
-    char *found = NULL;
-    for (int i = 0; i < count; i++) {
-        if (g_file_test(candidates[i], G_FILE_TEST_IS_EXECUTABLE)) {
-            found = g_strdup(candidates[i]);
-            break;
-        }
-    }
-    for (int i = 0; i < count; i++)
-        g_free(candidates[i]);
-    g_free(dir);
-    g_free(exe);
-
-    if (!found)
-        found = g_find_program_in_path("pxelementa-settings");
-    return found;
-}
-
 static void refresh_all_canvases(PFApp *app)
 {
     if (!app->notebook)
@@ -187,13 +145,9 @@ PFApp *pf_app_create(void)
     app->secondary = pf_color_rgba(255, 255, 255, 255);
     app->brush_size = app->config.default_brush;
     app->tool = PF_TOOL_PENCIL;
+    app->symmetry_mode = PF_SYM_NONE;
     app->zoom = app->config.zoom;
     app->show_grid = app->config.show_grid;
-    app->settings_cmd = find_settings_command();
-
-    struct stat st;
-    if (g_stat(pf_config_path(), &st) == 0)
-        app->config_mtime = st.st_mtime;
 
     return app;
 }
@@ -262,23 +216,12 @@ void pf_app_startup_ui(PFApp *app, GtkApplication *gtk_app)
     g_signal_connect(app->window, "delete-event", G_CALLBACK(on_delete_event), app);
     g_signal_connect(app->window, "key-press-event", G_CALLBACK(on_key_press), app);
     g_signal_connect(app->window, "destroy", G_CALLBACK(on_window_destroy), app);
-
-    app->config_poll_id = g_timeout_add(800, on_config_poll, app);
 }
 
 void pf_app_free(PFApp *app)
 {
     if (!app)
         return;
-    if (app->config_poll_id) {
-        g_source_remove(app->config_poll_id);
-        app->config_poll_id = 0;
-    }
-    if (app->settings_watch_id) {
-        g_source_remove(app->settings_watch_id);
-        app->settings_watch_id = 0;
-    }
-    g_free(app->settings_cmd);
     g_free(app);
     if (pf_app == app)
         pf_app = NULL;
@@ -347,6 +290,25 @@ void pf_app_set_tool(PFApp *app, PFTool tool)
     char *message = g_strdup_printf(pf_tr("%s tool selected"), name);
     pf_ui_update_status(app, message);
     g_free(message);
+}
+
+void pf_app_toggle_symmetry(PFApp *app, unsigned int flag)
+{
+    if (!app)
+        return;
+    app->symmetry_mode ^= (flag & PF_SYM_RADIAL);
+    pf_ui_update_actions(app);
+    refresh_all_canvases(app);
+    const char *msg;
+    if ((app->symmetry_mode & PF_SYM_RADIAL) == PF_SYM_RADIAL)
+        msg = pf_tr("Symmetry: 4-way radial");
+    else if (app->symmetry_mode & PF_SYM_HORIZONTAL)
+        msg = pf_tr("Symmetry: horizontal mirror");
+    else if (app->symmetry_mode & PF_SYM_VERTICAL)
+        msg = pf_tr("Symmetry: vertical mirror");
+    else
+        msg = pf_tr("Symmetry: off");
+    pf_ui_update_status(app, msg);
 }
 
 void pf_app_set_zoom(PFApp *app, int zoom)
@@ -807,9 +769,6 @@ static void save_window_state(PFApp *app)
     app->config.zoom = app->zoom;
     app->config.show_grid = app->show_grid;
     pf_config_save(&app->config);
-    struct stat st;
-    if (g_stat(pf_config_path(), &st) == 0)
-        app->config_mtime = st.st_mtime;
 }
 
 void pf_app_quit(PFApp *app)
@@ -826,10 +785,6 @@ void pf_app_quit(PFApp *app)
         }
     }
     app->quitting = TRUE;
-    if (app->config_poll_id) {
-        g_source_remove(app->config_poll_id);
-        app->config_poll_id = 0;
-    }
     save_window_state(app);
     gtk_widget_destroy(app->window);
 }
@@ -838,73 +793,7 @@ void pf_app_open_settings(PFApp *app)
 {
     if (!app)
         return;
-    if (app->settings_pid > 0) {
-        pf_ui_update_status(app, pf_tr("The settings window is already open"));
-        return;
-    }
-    if (!app->settings_cmd || !*app->settings_cmd) {
-        gtk_widget_set_sensitive(app->settings_button, TRUE);
-        pf_ui_error(
-            app, pf_tr("Settings window not found"),
-            pf_tr("The settings application could not be located.\n\nBuild it with "
-                  "./build.sh settings (or dotnet build settings), or set the "
-                  "PXELEMENTA_SETTINGS environment variable to its command line."));
-        return;
-    }
-
-    int argc = 0;
-    char **argv = NULL;
-    GError *error = NULL;
-    if (!g_shell_parse_argv(app->settings_cmd, &argc, &argv, &error)) {
-        pf_ui_error(app, pf_tr("Settings window could not start"),
-                    error ? error->message : pf_tr("Invalid command line"));
-        g_clear_error(&error);
-        return;
-    }
-
-    gboolean spawned = g_spawn_async(
-        NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD, NULL,
-        NULL, &app->settings_pid, &error);
-    g_strfreev(argv);
-    if (!spawned) {
-        app->settings_pid = 0;
-        pf_ui_error(app, pf_tr("Settings window could not start"),
-                    error ? error->message : pf_tr("Unknown error"));
-        g_clear_error(&error);
-        return;
-    }
-    app->settings_watch_id =
-        g_child_watch_add(app->settings_pid, on_settings_child_exit, app);
-    gtk_widget_set_sensitive(app->settings_button, FALSE);
-    pf_ui_update_status(app, pf_tr("Settings window opened - changes are applied live"));
-}
-
-static void on_settings_child_exit(GPid pid, gint status, gpointer data)
-{
-    (void)status;
-    PFApp *app = data;
-    g_spawn_close_pid(pid);
-    app->settings_pid = 0;
-    app->settings_watch_id = 0;
-    if (app->settings_button)
-        gtk_widget_set_sensitive(app->settings_button, TRUE);
-    pf_ui_update_status(app, pf_tr("Settings window closed"));
-    pf_app_reload_config(app);
-}
-
-static gboolean on_config_poll(gpointer data)
-{
-    PFApp *app = data;
-    if (!app || app->quitting)
-        return G_SOURCE_REMOVE;
-    struct stat st;
-    if (g_stat(pf_config_path(), &st) != 0)
-        return G_SOURCE_CONTINUE;
-    if (st.st_mtime != app->config_mtime) {
-        app->config_mtime = st.st_mtime;
-        pf_app_reload_config(app);
-    }
-    return G_SOURCE_CONTINUE;
+    pf_settings_open(app);
 }
 
 static gboolean on_delete_event(GtkWidget *widget, GdkEvent *event, gpointer data)
@@ -918,11 +807,7 @@ static gboolean on_delete_event(GtkWidget *widget, GdkEvent *event, gpointer dat
 static void on_window_destroy(GtkWidget *widget, gpointer data)
 {
     (void)widget;
-    PFApp *app = data;
-    if (app->config_poll_id) {
-        g_source_remove(app->config_poll_id);
-        app->config_poll_id = 0;
-    }
+    (void)data;
 }
 
 static gboolean on_key_press(GtkWidget *widget, GdkEventKey *event, gpointer data)
@@ -968,6 +853,14 @@ static gboolean on_key_press(GtkWidget *widget, GdkEventKey *event, gpointer dat
     case GDK_KEY_w:
     case GDK_KEY_W:
         pf_app_set_tool(app, PF_TOOL_WAND);
+        return TRUE;
+    case GDK_KEY_h:
+    case GDK_KEY_H:
+        pf_app_toggle_symmetry(app, PF_SYM_HORIZONTAL);
+        return TRUE;
+    case GDK_KEY_v:
+    case GDK_KEY_V:
+        pf_app_toggle_symmetry(app, PF_SYM_VERTICAL);
         return TRUE;
     case GDK_KEY_1:
     case GDK_KEY_2:
@@ -1090,6 +983,7 @@ static void action_shortcuts(GSimpleAction *action, GVariant *parameter, gpointe
     pf_ui_info(data, pf_tr("Keyboard shortcuts"),
                pf_tr("B / E / G / I   pencil, eraser, fill, colour picker\n"
                "S / W           rectangular selection / magic wand\n"
+               "H / V           horizontal / vertical mirror symmetry\n"
                "1 .. 8          brush size\n"
                "#               toggle grid\n"
                "Ctrl+N          new canvas\n"
@@ -1107,7 +1001,7 @@ static void action_shortcuts(GSimpleAction *action, GVariant *parameter, gpointe
                "Ctrl+plus/minus zoom in / out\n"
                "Ctrl+wheel      zoom over the canvas\n"
                "Ctrl+W          close tab\n"
-               "Ctrl+,          settings window\n"
+               "Ctrl+,          settings\n"
                "Ctrl+Q          quit\n\n"
                "Hotkeys can be changed in Settings -> Shortcuts."));
 }
@@ -1120,12 +1014,12 @@ static void action_about(GSimpleAction *action, GVariant *parameter, gpointer da
     const char *authors[] = {"PXelementa contributors", NULL};
     GtkWidget *dialog = gtk_about_dialog_new();
     gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(dialog), "PXelementa");
-    gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(dialog), "3.1.0");
+    gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(dialog), "3.2.0");
     gtk_about_dialog_set_comments(
         GTK_ABOUT_DIALOG(dialog),
-        "A small pixel-art editor with grid canvases, limited colour books, "
-        "TGA projects and PNG export. The editor is written in C with GTK 3; "
-        "the separate settings window is written in C# with GtkSharp.");
+        "A lean pixel-art editor written in C11 and GTK3 with arbitrary canvas "
+        "dimensions, live mirror symmetry, limited colour books, TGA projects, "
+        "and PNG/JPEG/WebP export.");
     gtk_about_dialog_set_license_type(GTK_ABOUT_DIALOG(dialog), GTK_LICENSE_MIT_X11);
     gtk_about_dialog_set_authors(GTK_ABOUT_DIALOG(dialog), authors);
     gtk_about_dialog_set_logo_icon_name(GTK_ABOUT_DIALOG(dialog),

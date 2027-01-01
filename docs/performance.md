@@ -6,7 +6,7 @@ regressions in the image, palette, TGA, PNG, noise and GUI tab paths, not to
 produce benchmark marketing numbers.
 
 Environment for the results below: 1400x900 Xvfb display, 64-bit Linux,
-`-O2` C build, .NET window not involved.
+`-O2` C build (pure C/GTK3, no .NET runtime).
 
 ## Core benchmark — `scripts/perf.sh`
 

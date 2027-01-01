@@ -9,6 +9,7 @@
 #include "pf_app.h"
 #include "pf_document.h"
 #include "pf_i18n.h"
+#include "pf_symmetry.h"
 #include "pf_ui.h"
 
 #define PF_ZOOM_MIN 1
@@ -111,13 +112,18 @@ static void paint_brush(PFCanvas *canvas, int x, int y, PFColor color)
         return;
     int offset, size;
     brush_bounds(canvas, &offset, &size);
+    unsigned int sym = canvas->app ? canvas->app->symmetry_mode : PF_SYM_NONE;
     for (int dy = 0; dy < size; dy++) {
         for (int dx = 0; dx < size; dx++) {
             int nx = x + offset + dx;
             int ny = y + offset + dy;
-            if (nx >= 0 && ny >= 0 && nx < doc->image->w && ny < doc->image->h &&
-                inside_selection(doc, nx, ny))
-                pf_image_set(doc->image, nx, ny, color);
+            int sx[4], sy[4];
+            int count = pf_symmetry_points(sym, doc->image->w, doc->image->h,
+                                           nx, ny, sx, sy);
+            for (int i = 0; i < count; i++) {
+                if (inside_selection(doc, sx[i], sy[i]))
+                    pf_image_set(doc->image, sx[i], sy[i], color);
+            }
         }
     }
 }
@@ -249,7 +255,11 @@ static gboolean on_button_press(GtkWidget *widget, GdkEventButton *event)
     canvas->last_y = y;
 
     if (app->tool == PF_TOOL_FILL) {
-        flood_fill(doc, x, y, app->primary);
+        int sx[4], sy[4];
+        int count = pf_symmetry_points(app->symmetry_mode, doc->image->w,
+                                       doc->image->h, x, y, sx, sy);
+        for (int i = 0; i < count; i++)
+            flood_fill(doc, sx[i], sy[i], app->primary);
         notify_modification(canvas);
         canvas->drag = FALSE;
         return TRUE;
@@ -435,21 +445,48 @@ static gboolean on_draw(GtkWidget *widget, cairo_t *cr)
         }
     }
 
-    /* Brush cursor. */
+    /* Symmetry guide lines (crisp cyan). */
+    if (app->symmetry_mode != PF_SYM_NONE) {
+        double dashes[2] = {5.0, 4.0};
+        cairo_set_source_rgba(cr, 0.18, 0.88, 0.96, 0.88);
+        cairo_set_line_width(cr, 1.5);
+        cairo_set_dash(cr, dashes, 2, 0.0);
+        if (app->symmetry_mode & PF_SYM_HORIZONTAL) {
+            double cx = (cw / 2.0) + 0.5;
+            cairo_move_to(cr, cx, 0);
+            cairo_line_to(cr, cx, ch);
+            cairo_stroke(cr);
+        }
+        if (app->symmetry_mode & PF_SYM_VERTICAL) {
+            double cy = (ch / 2.0) + 0.5;
+            cairo_move_to(cr, 0, cy);
+            cairo_line_to(cr, cw, cy);
+            cairo_stroke(cr);
+        }
+        cairo_set_dash(cr, NULL, 0, 0.0);
+    }
+
+    /* Brush cursor (and mirrored previews when symmetry is active). */
     if (canvas->hover_x >= 0 && canvas->hover_y >= 0) {
         int offset, size;
         brush_bounds(canvas, &offset, &size);
-        cairo_set_source_rgba(cr, 1.0, 0.82, 0.35, 0.95);
         cairo_set_line_width(cr, 1.0);
         for (int dy = 0; dy < size; dy++) {
             for (int dx = 0; dx < size; dx++) {
                 int px = canvas->hover_x + offset + dx;
                 int py = canvas->hover_y + offset + dy;
-                if (px < 0 || py < 0 || px >= image->w || py >= image->h)
-                    continue;
-                cairo_rectangle(cr, px * zoom + 0.5, py * zoom + 0.5,
-                                zoom - 1, zoom - 1);
-                cairo_stroke(cr);
+                int sx[4], sy[4];
+                int count = pf_symmetry_points(app->symmetry_mode, image->w,
+                                               image->h, px, py, sx, sy);
+                for (int i = 0; i < count; i++) {
+                    if (i == 0)
+                        cairo_set_source_rgba(cr, 1.0, 0.82, 0.35, 0.95);
+                    else
+                        cairo_set_source_rgba(cr, 0.18, 0.88, 0.96, 0.75);
+                    cairo_rectangle(cr, sx[i] * zoom + 0.5, sy[i] * zoom + 0.5,
+                                    zoom - 1, zoom - 1);
+                    cairo_stroke(cr);
+                }
             }
         }
     }

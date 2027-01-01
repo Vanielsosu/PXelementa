@@ -5,14 +5,15 @@
 
 #include "pf_app.h"
 #include "pf_config.h"
+#include "pf_symmetry.h"
 #include "pf_ui.h"
 
-static int g_new_size = 0;
+static char *g_new_spec = NULL;
 static char *g_open_path = NULL;
 
 static GOptionEntry option_entries[] = {
-    {"new", 'n', 0, G_OPTION_ARG_INT, &g_new_size,
-     "Create a new SIZE x SIZE canvas (16, 32 or 64)", "SIZE"},
+    {"new", 'n', 0, G_OPTION_ARG_STRING, &g_new_spec,
+     "Create a new canvas (SIZE or WIDTHxHEIGHT, 1..4096)", "SIZE"},
     {"open", 'o', 0, G_OPTION_ARG_FILENAME, &g_open_path,
      "Open a TGA project on startup", "FILE"},
     {NULL, 0, 0, 0, NULL, NULL, NULL},
@@ -25,11 +26,15 @@ static void on_activate(GtkApplication *gtk_app, gpointer data)
     pf_app_startup_ui(app, gtk_app);
     if (g_open_path && *g_open_path) {
         pf_app_open_any(app, g_open_path);
-    } else if (g_new_size == 16 || g_new_size == 32 || g_new_size == 64) {
-        pf_app_new_document(app, g_new_size, g_new_size);
-    } else if (g_new_size != 0) {
-        pf_ui_error(app, "Invalid canvas size",
-                    "Use --new 16, --new 32 or --new 64.");
+    } else if (g_new_spec && *g_new_spec) {
+        int w = 0, h = 0;
+        if (pf_parse_canvas_spec(g_new_spec, &w, &h)) {
+            pf_app_new_document(app, w, h);
+        } else {
+            pf_ui_error(app, "Invalid canvas size",
+                        "Use --new SIZE or --new WIDTHxHEIGHT (1..4096), "
+                        "for example --new 32 or --new 128x96.");
+        }
     }
 }
 
@@ -44,6 +49,7 @@ int main(int argc, char **argv)
     if (pf_app)
         pf_app_free(pf_app);
     g_object_unref(gtk_app);
+    g_free(g_new_spec);
     g_free(g_open_path);
     return status;
 }

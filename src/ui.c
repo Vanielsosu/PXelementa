@@ -13,10 +13,13 @@
 #include "pf_i18n.h"
 #include "pf_noise.h"
 #include "pf_palette.h"
+#include "pf_symmetry.h"
 
 #include <glib/gstdio.h>
 
 static void on_tool_toggled(GtkToggleButton *button, gpointer data);
+static void on_symmetry_toggled(GtkToggleButton *button, gpointer data);
+static void on_welcome_custom(GtkButton *button, gpointer data);
 static void on_palette_clicked(GtkWidget *widget, GdkEventButton *event, gpointer data);
 static void on_color_changed(GtkColorButton *button, gpointer data);
 static void on_brush_changed(GtkSpinButton *spin, gpointer data);
@@ -132,6 +135,8 @@ static void apply_css(void)
         "button.pf-tool:hover { background-color: #30303b; }\n"
         "button.pf-tool:checked { background-color: #4b3c1f; border-color: #c69a3d;"
         " color: #ffdf9e; }\n"
+        "button.pf-sym:checked { background-color: #163b45; border-color: #2ee0f5;"
+        " color: #b8f6ff; }\n"
         ".pf-notebook { background-color: #17171c; }\n"
         "paned > separator { background-color: #0d0d11; min-width: 1px; }\n"
         "notebook header { background-color: #17171c; border: none; }\n"
@@ -260,6 +265,35 @@ static GtkWidget *build_sidebar_header(PFApp *app)
     }
     gtk_box_pack_start(GTK_BOX(box), tool_grid, FALSE, FALSE, 0);
 
+    app->section_symmetry = section_label(pf_tr("SYMMETRY"));
+    gtk_box_pack_start(GTK_BOX(box), app->section_symmetry, FALSE, FALSE, 0);
+    GtkWidget *sym_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    GtkWidget *sym_h = gtk_toggle_button_new_with_label(pf_tr("Mirror H"));
+    add_class(sym_h, "pf-tool");
+    add_class(sym_h, "pf-sym");
+    gtk_widget_set_hexpand(sym_h, TRUE);
+    gtk_widget_set_tooltip_text(
+        sym_h, pf_tr("Horizontal mirror symmetry (H) — combine with V for 4-way radial"));
+    g_object_set_data(G_OBJECT(sym_h), "pf-sym-flag",
+                      GUINT_TO_POINTER(PF_SYM_HORIZONTAL));
+    g_signal_connect(sym_h, "toggled", G_CALLBACK(on_symmetry_toggled), app);
+    app->sym_h_button = sym_h;
+
+    GtkWidget *sym_v = gtk_toggle_button_new_with_label(pf_tr("Mirror V"));
+    add_class(sym_v, "pf-tool");
+    add_class(sym_v, "pf-sym");
+    gtk_widget_set_hexpand(sym_v, TRUE);
+    gtk_widget_set_tooltip_text(
+        sym_v, pf_tr("Vertical mirror symmetry (V) — combine with H for 4-way radial"));
+    g_object_set_data(G_OBJECT(sym_v), "pf-sym-flag",
+                      GUINT_TO_POINTER(PF_SYM_VERTICAL));
+    g_signal_connect(sym_v, "toggled", G_CALLBACK(on_symmetry_toggled), app);
+    app->sym_v_button = sym_v;
+
+    gtk_box_pack_start(GTK_BOX(sym_row), sym_h, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(sym_row), sym_v, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), sym_row, FALSE, FALSE, 0);
+
     GtkWidget *brush_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     app->label_brush = gtk_label_new(pf_tr("Brush size"));
     gtk_box_pack_start(GTK_BOX(brush_row), app->label_brush, FALSE, FALSE, 0);
@@ -331,7 +365,7 @@ static GtkWidget *build_sidebar_header(PFApp *app)
     app->section_shortcuts = section_label(pf_tr("SHORTCUTS"));
     gtk_box_pack_start(GTK_BOX(box), app->section_shortcuts, FALSE, FALSE, 0);
     GtkWidget *hint = gtk_label_new(pf_tr("B pencil  E eraser  G fill  I picker  S select  W wand\n"
-                                          "1..8 brush  # grid  Ctrl+wheel zoom\n"
+                                          "H/V mirror  1..8 brush  # grid  Ctrl+wheel zoom\n"
                                           "Ctrl+A select all  Esc cancel  Ctrl+Shift+X crop\n"
                                           "Ctrl+BackSpace fill  Ctrl+Shift+N noise\n"
                                           "Ctrl+N new  Ctrl+S save  Ctrl+Z undo"));
@@ -401,6 +435,17 @@ static void on_tool_toggled(GtkToggleButton *button, gpointer data)
     PFTool tool = (PFTool)GPOINTER_TO_INT(
         g_object_get_data(G_OBJECT(button), "pf-tool"));
     pf_app_set_tool(app, tool);
+}
+
+static void on_symmetry_toggled(GtkToggleButton *button, gpointer data)
+{
+    PFApp *app = data;
+    unsigned int flag = (unsigned int)GPOINTER_TO_UINT(
+        g_object_get_data(G_OBJECT(button), "pf-sym-flag"));
+    bool active = gtk_toggle_button_get_active(button);
+    bool current = (app->symmetry_mode & flag) != 0;
+    if (active != current)
+        pf_app_toggle_symmetry(app, flag);
 }
 
 static void on_brush_changed(GtkSpinButton *spin, gpointer data)
@@ -624,6 +669,11 @@ static GtkWidget *build_welcome_page(PFApp *app)
         g_signal_connect(button, "clicked", G_CALLBACK(on_welcome_size), app);
         gtk_box_pack_start(GTK_BOX(sizes), button, FALSE, FALSE, 0);
     }
+    GtkWidget *custom_btn = gtk_button_new_with_label(pf_tr("Custom..."));
+    add_class(custom_btn, "pf-new-size");
+    g_signal_connect(custom_btn, "clicked", G_CALLBACK(on_welcome_custom), app);
+    app->welcome_custom = custom_btn;
+    gtk_box_pack_start(GTK_BOX(sizes), custom_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(inner), sizes, FALSE, FALSE, 0);
 
     GtkWidget *or = gtk_label_new(pf_tr("or drop a TGA, PNG, JPEG or WebP file here"));
@@ -647,6 +697,12 @@ static void on_welcome_size(GtkButton *button, gpointer data)
     int size = GPOINTER_TO_INT(
         g_object_get_data(G_OBJECT(button), "pf-size"));
     pf_app_new_document(app, size, size);
+}
+
+static void on_welcome_custom(GtkButton *button, gpointer data)
+{
+    (void)button;
+    pf_ui_new_dialog(data);
 }
 
 static void apply_menu(PFApp *app)
@@ -884,6 +940,24 @@ void pf_ui_update_actions(PFApp *app)
                                      (PFTool)i == app->tool);
         g_signal_handlers_unblock_by_func(button, on_tool_toggled, app);
     }
+    if (app->sym_h_button) {
+        g_signal_handlers_block_by_func(app->sym_h_button,
+                                        on_symmetry_toggled, app);
+        gtk_toggle_button_set_active(
+            GTK_TOGGLE_BUTTON(app->sym_h_button),
+            (app->symmetry_mode & PF_SYM_HORIZONTAL) != 0);
+        g_signal_handlers_unblock_by_func(app->sym_h_button,
+                                          on_symmetry_toggled, app);
+    }
+    if (app->sym_v_button) {
+        g_signal_handlers_block_by_func(app->sym_v_button,
+                                        on_symmetry_toggled, app);
+        gtk_toggle_button_set_active(
+            GTK_TOGGLE_BUTTON(app->sym_v_button),
+            (app->symmetry_mode & PF_SYM_VERTICAL) != 0);
+        g_signal_handlers_unblock_by_func(app->sym_v_button,
+                                          on_symmetry_toggled, app);
+    }
     if (app->brush_spin && !gtk_widget_has_focus(app->brush_spin))
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(app->brush_spin),
                                   app->brush_size);
@@ -939,9 +1013,11 @@ void pf_ui_update_status(PFApp *app, const char *text)
     g_free(buffer);
 
     if (app->subtitle_label) {
-        if (app->active) {
+        if (app->active && app->active->image) {
             char *sub = g_strdup_printf(
-                "%s%s", app->active->path ? app->active->path : "unsaved project",
+                "%d x %d px  ·  %s%s", app->active->image->w,
+                app->active->image->h,
+                app->active->path ? app->active->path : "unsaved project",
                 app->active->dirty ? "  •" : "");
             gtk_label_set_text(GTK_LABEL(app->subtitle_label), sub);
             g_free(sub);
@@ -1073,6 +1149,12 @@ void pf_ui_retranslate(PFApp *app)
     }
     if (app->section_tools)
         gtk_label_set_text(GTK_LABEL(app->section_tools), pf_tr("TOOLS"));
+    if (app->section_symmetry)
+        gtk_label_set_text(GTK_LABEL(app->section_symmetry), pf_tr("SYMMETRY"));
+    if (app->sym_h_button)
+        gtk_button_set_label(GTK_BUTTON(app->sym_h_button), pf_tr("Mirror H"));
+    if (app->sym_v_button)
+        gtk_button_set_label(GTK_BUTTON(app->sym_v_button), pf_tr("Mirror V"));
     if (app->section_colour)
         gtk_label_set_text(GTK_LABEL(app->section_colour), pf_tr("COLOUR"));
     if (app->section_palette)
@@ -1084,7 +1166,7 @@ void pf_ui_retranslate(PFApp *app)
     if (app->shortcut_label)
         gtk_label_set_text(GTK_LABEL(app->shortcut_label),
                            pf_tr("B pencil  E eraser  G fill  I picker  S select  W wand\n"
-                                 "1..8 brush  # grid  Ctrl+wheel zoom\n"
+                                 "H/V mirror  1..8 brush  # grid  Ctrl+wheel zoom\n"
                                  "Ctrl+A select all  Esc cancel  Ctrl+Shift+X crop\n"
                                  "Ctrl+BackSpace fill  Ctrl+Shift+N noise\n"
                                  "Ctrl+N new  Ctrl+S save  Ctrl+Z undo"));
@@ -1107,6 +1189,8 @@ void pf_ui_retranslate(PFApp *app)
                            pf_tr("small canvases, limited palettes, honest pixels"));
     if (app->welcome_create)
         gtk_label_set_text(GTK_LABEL(app->welcome_create), pf_tr("Create a new canvas"));
+    if (app->welcome_custom)
+        gtk_button_set_label(GTK_BUTTON(app->welcome_custom), pf_tr("Custom..."));
     if (app->welcome_or)
         gtk_label_set_text(GTK_LABEL(app->welcome_or),
                            pf_tr("or drop a TGA, PNG, JPEG or WebP file here"));
@@ -1144,6 +1228,22 @@ void pf_ui_info(PFApp *app, const char *title, const char *message)
     gtk_widget_destroy(dialog);
 }
 
+typedef struct {
+    GtkWidget *width_spin;
+    GtkWidget *height_spin;
+} NewCanvasWidgets;
+
+static void on_new_preset_clicked(GtkButton *button, gpointer data)
+{
+    NewCanvasWidgets *w = data;
+    int pw = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "pf-preset-w"));
+    int ph = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "pf-preset-h"));
+    if (pw >= PF_MIN_CANVAS && ph >= PF_MIN_CANVAS) {
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(w->width_spin), pw);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(w->height_spin), ph);
+    }
+}
+
 void pf_ui_new_dialog(PFApp *app)
 {
     GtkWidget *dialog = gtk_dialog_new_with_buttons(
@@ -1158,44 +1258,71 @@ void pf_ui_new_dialog(PFApp *app)
     gtk_widget_set_margin_end(box, 20);
     gtk_widget_set_margin_top(box, 14);
     gtk_widget_set_margin_bottom(box, 14);
-    gtk_box_pack_start(GTK_BOX(box),
-                       gtk_label_new(pf_tr("Choose a canvas size for the new project:")),
-                       FALSE, FALSE, 0);
+    gtk_box_pack_start(
+        GTK_BOX(box),
+        gtk_label_new(pf_tr("Choose a preset or enter custom canvas dimensions (1-4096 px):")),
+        FALSE, FALSE, 0);
 
-    GtkWidget *first = gtk_radio_button_new_with_label(
-        NULL, pf_tr("16 x 16   tiny icon"));
-    GtkWidget *second = gtk_radio_button_new_with_label_from_widget(
-        GTK_RADIO_BUTTON(first), pf_tr("32 x 32   small sprite"));
-    GtkWidget *third = gtk_radio_button_new_with_label_from_widget(
-        GTK_RADIO_BUTTON(first), pf_tr("64 x 64   classic canvas"));
-    g_object_set_data(G_OBJECT(first), "pf-size", GINT_TO_POINTER(16));
-    g_object_set_data(G_OBJECT(second), "pf-size", GINT_TO_POINTER(32));
-    g_object_set_data(G_OBJECT(third), "pf-size", GINT_TO_POINTER(64));
-    gtk_box_pack_start(GTK_BOX(box), first, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(box), second, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(box), third, FALSE, FALSE, 0);
-    if (app->config.default_grid == 16)
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(first), TRUE);
-    else if (app->config.default_grid == 64)
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(third), TRUE);
-    else
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(second), TRUE);
+    int initial = app->config.default_grid;
+    if (!pf_image_size_ok(initial, initial))
+        initial = 32;
+
+    GtkWidget *dim_grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(dim_grid), 10);
+    gtk_grid_set_row_spacing(GTK_GRID(dim_grid), 8);
+
+    GtkWidget *w_label = gtk_label_new(pf_tr("Width (px)"));
+    gtk_label_set_xalign(GTK_LABEL(w_label), 0.0f);
+    GtkWidget *w_spin = gtk_spin_button_new_with_range(PF_MIN_CANVAS, PF_MAX_CANVAS, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(w_spin), initial);
+    gtk_widget_set_hexpand(w_spin, TRUE);
+
+    GtkWidget *h_label = gtk_label_new(pf_tr("Height (px)"));
+    gtk_label_set_xalign(GTK_LABEL(h_label), 0.0f);
+    GtkWidget *h_spin = gtk_spin_button_new_with_range(PF_MIN_CANVAS, PF_MAX_CANVAS, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(h_spin), initial);
+    gtk_widget_set_hexpand(h_spin, TRUE);
+
+    gtk_grid_attach(GTK_GRID(dim_grid), w_label, 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(dim_grid), w_spin, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(dim_grid), h_label, 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(dim_grid), h_spin, 1, 1, 1, 1);
+    gtk_box_pack_start(GTK_BOX(box), dim_grid, FALSE, FALSE, 0);
+
+    NewCanvasWidgets widgets = {w_spin, h_spin};
+    static const int presets[6][2] = {
+        {16, 16}, {32, 32}, {64, 64},
+        {128, 96}, {128, 128}, {256, 256},
+    };
+    GtkWidget *preset_grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(preset_grid), 6);
+    gtk_grid_set_row_spacing(GTK_GRID(preset_grid), 6);
+    for (int i = 0; i < 6; i++) {
+        char *label = g_strdup_printf("%d x %d", presets[i][0], presets[i][1]);
+        GtkWidget *btn = gtk_button_new_with_label(label);
+        g_free(label);
+        gtk_widget_set_hexpand(btn, TRUE);
+        g_object_set_data(G_OBJECT(btn), "pf-preset-w",
+                          GINT_TO_POINTER(presets[i][0]));
+        g_object_set_data(G_OBJECT(btn), "pf-preset-h",
+                          GINT_TO_POINTER(presets[i][1]));
+        g_signal_connect(btn, "clicked", G_CALLBACK(on_new_preset_clicked), &widgets);
+        gtk_grid_attach(GTK_GRID(preset_grid), btn, i % 3, i / 3, 1, 1);
+    }
+    gtk_box_pack_start(GTK_BOX(box), preset_grid, FALSE, FALSE, 4);
 
     gtk_box_pack_start(GTK_BOX(area), box, TRUE, TRUE, 0);
     gtk_widget_show_all(dialog);
-    GtkWidget *generate = gtk_dialog_get_widget_for_response(
+    GtkWidget *create_btn = gtk_dialog_get_widget_for_response(
         GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
-    if (generate)
-        gtk_widget_grab_focus(generate);
+    if (create_btn)
+        gtk_widget_grab_focus(create_btn);
 
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
-        int size = 32;
-        if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(first)))
-            size = 16;
-        else if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(third)))
-            size = 64;
+        int w = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(w_spin));
+        int h = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(h_spin));
         gtk_widget_destroy(dialog);
-        pf_app_new_document(app, size, size);
+        pf_app_new_document(app, w, h);
     } else {
         gtk_widget_destroy(dialog);
     }
