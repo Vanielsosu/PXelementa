@@ -5,6 +5,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
 CC="${CC:-gcc}"
+SANITIZE="${SANITIZE:-0}"
+EXTRA_CFLAGS="${EXTRA_CFLAGS:-}"
+SAN_FLAGS=""
+if [ "$SANITIZE" = "1" ]; then
+    SAN_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g"
+fi
 
 if ! command -v "$CC" >/dev/null 2>&1; then
     echo "error: C compiler '$CC' not found" >&2
@@ -19,7 +25,7 @@ fi
 mkdir -p "$BUILD_DIR"
 
 echo "==> building PXelementa (C11/GTK3)"
-"$CC" -std=c11 -O2 -Wall -Wextra -Wno-deprecated-declarations \
+"$CC" -std=c11 -O2 -Wall -Wextra -Wno-deprecated-declarations $SAN_FLAGS $EXTRA_CFLAGS \
     -I"$ROOT/include" \
     $(pkg-config --cflags gtk+-3.0 libpng libwebp) \
     "$ROOT"/src/*.c \

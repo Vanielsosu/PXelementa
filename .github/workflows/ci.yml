@@ -38,3 +38,29 @@ jobs:
           path: |
             build/pxelementa
             build/icons
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install native C/GTK3 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libgtk-3-dev \
+            libpng-dev \
+            libwebp-dev \
+            libjpeg-dev
+
+      - name: Build and test with ASan + UBSan
+        env:
+          SANITIZE: "1"
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          ./build.sh
+          ./scripts/test.sh
